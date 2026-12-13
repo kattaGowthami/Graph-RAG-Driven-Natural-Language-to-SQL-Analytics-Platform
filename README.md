@@ -1,27 +1,74 @@
 # Graph RAG–Driven Natural Language to SQL Analytics Platform
 
-Ask a business question in plain English and get back the SQL, the result table, a chart and written insights.
-The platform is a conversational analytics assistant for a **supply chain** dataset. A team of LLM agents built
-with **LangGraph** runs on a local model through **Ollama**, so no API keys are needed. Schema retrieval is
-designed to move from "send the whole schema" (phase 1) to **Graph RAG** retrieval (phase 2).
+[![CI](https://github.com/kattaGowthami/Graph-RAG-Driven-Natural-Language-to-SQL-Analytics-Platform/actions/workflows/ci.yml/badge.svg)](https://github.com/kattaGowthami/Graph-RAG-Driven-Natural-Language-to-SQL-Analytics-Platform/actions/workflows/ci.yml)
+[![Docs](https://img.shields.io/badge/docs-website-blue)](https://kattagowthami.github.io/Graph-RAG-Driven-Natural-Language-to-SQL-Analytics-Platform/)
+[![License: MIT](https://img.shields.io/badge/license-MIT-green)](LICENSE)
+![Python](https://img.shields.io/badge/python-3.13-3776AB?logo=python&logoColor=white)
+![FastAPI](https://img.shields.io/badge/FastAPI-009688?logo=fastapi&logoColor=white)
+![LangGraph](https://img.shields.io/badge/LangGraph-agents-1C3C3C)
+![React](https://img.shields.io/badge/React-TypeScript-61DAFB?logo=react&logoColor=black)
+![PostgreSQL](https://img.shields.io/badge/PostgreSQL-4169E1?logo=postgresql&logoColor=white)
 
-```
-"Which carriers had the worst on-time delivery rate last quarter?"
-        │
-        ▼
-  SQL Agent ──► validate (SELECT-only) ──► run on Postgres ──► fix and retry on error
-        │
-        ├──► Chart Agent    → chart spec (bar / line / pie / …) rendered with Recharts
-        └──► Insight Agent  → summary, key findings, follow-up questions
+**Ask a business question in plain English and get back the SQL, the result table, a chart and written insights,
+streamed live as each agent finishes.**
+
+A conversational analytics assistant for a supply chain dataset. A team of **LangGraph** agents writes SQL, checks
+it, runs it read-only, repairs its own errors, then charts and explains the result. It works with **any LLM**
+(local Ollama models, OpenAI, Gemini, Claude, Groq, OpenRouter) and **any SQL database**, through pluggable client
+factories. Every question, agent call and piece of feedback is logged at user, process and model level.
+Phase 2 adds **Graph RAG** schema retrieval, measured against the full-schema baseline.
+
+📖 **[Documentation website](https://kattagowthami.github.io/Graph-RAG-Driven-Natural-Language-to-SQL-Analytics-Platform/)**:
+business overview, architecture, a guide to every file, setup, and model configuration
+(also in [`docs/`](docs/README.md)).
+
+<!-- Screenshots: save PNGs/GIFs in docs/images/ and uncomment this block.
+| Chat with streamed answer | Agent trace | Analytics |
+|---|---|---|
+| ![Chat](docs/images/chat.png) | ![Trace](docs/images/trace.png) | ![Analytics](docs/images/analytics.png) |
+-->
+
+## Architecture
+
+```mermaid
+flowchart LR
+    UI["React UI<br/>chat · charts · feedback"] -- "HTTP + SSE stream" --> API["FastAPI"]
+    API --> G
+
+    subgraph G["LangGraph agent pipeline"]
+        direction TB
+        R["Router agent<br/>intent + follow-up rewrite"] --> S["Schema context<br/>full schema → Graph RAG"]
+        S --> Q["SQL agent"]
+        Q --> V{"Validate<br/>sqlglot, SELECT-only"}
+        V -- "invalid: retry with error" --> Q
+        V -- ok --> X["Execute<br/>read-only, timeout"]
+        X -- "DB error: retry" --> Q
+        X --> C["Chart agent"]
+        X --> I["Insight agent"]
+    end
+
+    Q & R & C & I -. "LLM client factory" .-> LLM[("Ollama · OpenAI · Gemini<br/>Claude · Groq · OpenRouter")]
+    X -. "DB client factory" .-> DB[("Domain DB<br/>Postgres · MySQL · SQLite · …")]
+    API --> LOG[("App DB: users, chats,<br/>runs, agent steps, feedback")]
 ```
 
-> **New to the project?** Read the [documentation](docs/README.md): business overview, how it works, a guide to
-> every file, setup and commands, and how to switch between Gemini, Claude, OpenAI, Groq and local models.
-> To browse it as a website: `uvx --with mkdocs-material mkdocs serve -a localhost:8001`, then open http://localhost:8001.
+## Design decisions
+
+| Decision | Why |
+|---|---|
+| **Small single-purpose agents with Pydantic outputs**, wired by a LangGraph state machine | each output is validated; retries, parallelism and routing are plain code, not prompt tricks |
+| **Self-correcting SQL loop** | database and validation errors go back to the SQL agent (up to 3 attempts) |
+| **Two safety layers**: `sqlglot` static checks + a read-only DB role and transaction | generated SQL can never modify data, even if one layer fails |
+| **Chart agent returns a chart spec, not code** | safe to render, checked against the real columns, consistent styling; rules fall back when the LLM picks badly |
+| **Skip the LLM when it adds nothing** (empty results, single values) | faster answers and fewer tokens |
+| **Client factories for models and databases** | switch provider or database in `.env`; mix providers per agent |
+| **Results streamed per agent (SSE)** | the table appears as soon as SQL runs; chart and insights follow |
+| **Logging at user / process / model level** | traces, analytics, model comparison, and an evaluation set from feedback |
+| **Schema retrieval behind one interface** | Graph RAG replaces one node; the full-schema run is the measured baseline |
 
 ## Features
 
-- **Natural language → SQL** for PostgreSQL, with a self-correcting retry loop: database errors are fed back to the model.
+- **Natural language → SQL** for any SQL database, with a self-correcting retry loop: database errors are fed back to the model.
 - **Safe execution**: every query is parsed with `sqlglot`, only a single `SELECT` is allowed, only known tables can be
   used, and the query runs in a read-only transaction with a timeout and a row limit.
 - **Automatic charts** and **LLM insights** generated in parallel.
@@ -34,7 +81,8 @@ designed to move from "send the whole schema" (phase 1) to **Graph RAG** retriev
   | User | `app.users`, `app.chat_sessions`, `app.messages`, `app.feedback` | who asked what, conversations, ratings |
   | Process | `app.query_runs` | one row per question: status, final SQL, retries, row count, latency, tokens |
   | Model / agent | `app.agent_steps` | one row per agent call: node, model, prompt, output, tokens, latency, errors |
-- **Live progress** streamed to the UI over Server-Sent Events.
+- **Live streaming** over Server-Sent Events: progress steps, then the table, chart and insights as each is ready.
+- **Any LLM, any database**: pluggable model clients (Ollama, OpenAI, Gemini, Claude, Groq, OpenRouter, OpenAI-compatible) and database clients (Postgres, MySQL, SQLite, SQL Server, …).
 
 ## Tech stack
 
@@ -225,7 +273,12 @@ real authentication is a later step.
 ## Roadmap
 
 - [x] Phase 1: agents with the full schema and glossary in the prompt
+- [x] CI (GitHub Actions), documentation website, multi-provider LLMs, any-database clients, streaming results
 - [ ] Evaluation set (question → gold SQL) and a baseline accuracy/token report
 - [ ] Phase 2: Graph RAG schema retrieval (knowledge graph + pgvector), compared with the baseline
 - [ ] Human approval step before running SQL
 - [ ] Authentication
+
+## License
+
+[MIT](LICENSE)
