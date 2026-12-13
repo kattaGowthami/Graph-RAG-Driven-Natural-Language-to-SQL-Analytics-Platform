@@ -39,6 +39,8 @@ def validate_sql(
     stmt = statements[0]
     if not isinstance(stmt, exp.Query):
         return ValidationOutcome(ok=False, error="Only read-only SELECT queries are allowed.")
+    if isinstance(stmt, exp.Select) and not stmt.expressions:
+        return ValidationOutcome(ok=False, error="The SELECT has no columns. Write a complete query.")
     if (bad := stmt.find(*_FORBIDDEN_NODES)) is not None:
         return ValidationOutcome(ok=False, error=f"Forbidden operation in query: {bad.key.upper()}.")
 
@@ -64,6 +66,9 @@ def validate_sql(
                 error=f"Unknown table '{table.name}'. Available tables: {', '.join(sorted(allowed_tables))}.",
             )
         used.add(name)
+
+    if not used:
+        return ValidationOutcome(ok=False, error="The query must read from at least one table in the schema.")
 
     # Cap the result size (one extra row lets the executor detect truncation).
     if not stmt.args.get("limit"):

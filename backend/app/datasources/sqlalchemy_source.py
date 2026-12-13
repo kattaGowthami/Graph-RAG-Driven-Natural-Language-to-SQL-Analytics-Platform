@@ -16,6 +16,8 @@ from app.schemas.agents import ColumnInfo, QueryResult
 def to_json_value(value: Any) -> Any:
     if isinstance(value, Decimal):
         return float(value)
+    if isinstance(value, dt.datetime) and value.time() == dt.time(0):
+        return value.date().isoformat()  # DATE_TRUNC results: show 2026-01-01, not 2026-01-01T00:00:00+00:00
     if isinstance(value, dt.datetime | dt.date | dt.time):
         return value.isoformat()
     if isinstance(value, dt.timedelta):
