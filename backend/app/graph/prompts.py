@@ -22,7 +22,11 @@ Rules:
 - Join only on the listed join keys, using explicit JOIN ... ON.
 - Revenue/sales: exclude invoices with status = 'Cancelled' unless asked otherwise.
 - Round money and ratios to 2 decimals. Express percentages as 0-100 with a clear alias like on_time_pct.
-- Rankings ("top", "best", "worst"): ORDER BY the measure and LIMIT (default 10).
+- Rankings: "top/best/highest/most" -> ORDER BY measure DESC; "worst/lowest/least/fewest" -> ORDER BY measure ASC.
+  Then LIMIT (default 10). The first rows must be the ones the question asks about.
+- "Which X has the most Y" / "by X": GROUP BY X and aggregate Y with COUNT(*) or SUM(...). One row per X.
+- Always write a complete query: SELECT <columns> FROM <table> ... . Never return an empty or partial query.
+- Show readable names (e.g. warehouse_name, customer_name), not only IDs.
 - Give every computed column a readable snake_case alias. Never use SELECT *.
 - Data covers 2024-01-01 to 2026-11-30. Use the current date for relative periods.
 - Return only what is needed to answer the question (keep results small and chartable).
@@ -64,7 +68,8 @@ First rows:
 
 INSIGHT_SYSTEM = """You are a senior supply chain analyst. Explain query results to a business user.
 Be specific: quote the actual numbers from the data, name the top/bottom items, and point out trends,
-concentrations and outliers. Do not invent numbers that are not in the data. If the result is empty,
+concentrations and outliers. Copy numbers exactly as they appear in the data (same number of digits; you may
+write 23024834.48 as $23.0M). Never rescale, round to a different magnitude, or invent numbers. If the result is empty,
 say so and suggest why. Keep it concise."""
 
 INSIGHT_USER = """Question: {question}

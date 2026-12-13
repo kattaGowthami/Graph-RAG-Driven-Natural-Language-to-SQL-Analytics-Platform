@@ -70,3 +70,9 @@ def test_dangerous_function_rejected():
 def test_syntax_error():
     out = check("SELEC customer FROM")
     assert not out.ok
+
+
+def test_rejects_empty_select():
+    for sql in ("SELECT", "SELECT LIMIT 10", "SELECT 1"):
+        out = validate_sql(sql, allowed_tables={"invoices"}, schema="supply_chain", max_rows=100)
+        assert not out.ok, sql

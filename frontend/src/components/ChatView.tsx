@@ -19,8 +19,8 @@ interface Progress {
 const EXAMPLES = [
   "What was our monthly revenue trend in 2026?",
   "Which carriers have the worst on-time delivery rate?",
-  "Top 10 customers by revenue last year",
-  "Which warehouses have the most stockouts?",
+  "Top 10 customers by total invoice amount in 2025",
+  "How many out-of-stock items (quantity on hand = 0) does each warehouse have?",
   "How much money is overdue, by customer segment?",
   "Gross margin by product category",
 ];
