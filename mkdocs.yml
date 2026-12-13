@@ -2,6 +2,10 @@
 site_name: Graph RAG–Driven NL to SQL Analytics Platform
 site_description: Documentation for the conversational text-to-SQL analytics platform
 docs_dir: docs
+site_url: https://kattagowthami.github.io/Graph-RAG-Driven-Natural-Language-to-SQL-Analytics-Platform/
+repo_url: https://github.com/kattaGowthami/Graph-RAG-Driven-Natural-Language-to-SQL-Analytics-Platform
+repo_name: kattaGowthami/Graph-RAG-Driven-Natural-Language-to-SQL-Analytics-Platform
+edit_uri: edit/main/docs/
 
 nav:
   - Home: README.md

@@ -4,7 +4,10 @@ Every folder and file in the repository, and what it's for.
 
 ```
 Graph-RAG-Driven-Natural-Language-to-SQL-Analytics-Platform/
-├── README.md                  project summary + quick start
+├── README.md                  project summary + quick start (the GitHub front page)
+├── LICENSE                    MIT open-source license
+├── mkdocs.yml                 settings for the documentation website (MkDocs Material)
+├── .github/workflows/         GitHub Actions: ci.yml (lint + tests + build on every push), docs.yml (publish docs to GitHub Pages)
 ├── .gitignore                 files git must never commit (.env, data CSVs, node_modules, .venv, …)
 ├── docs/                      this documentation
 ├── data/                      generated CSV data (git-ignored)
@@ -15,6 +18,13 @@ Graph-RAG-Driven-Natural-Language-to-SQL-Analytics-Platform/
 ```
 
 ---
+
+## `.github/workflows/`: automation on GitHub
+
+| File | What it does |
+|---|---|
+| `ci.yml` | On every push and pull request, GitHub runs the backend linter (ruff) and tests (pytest), and type-checks and builds the frontend. The green "CI passing" badge in the README comes from here. |
+| `docs.yml` | When anything in `docs/` changes, builds this documentation as a website and publishes it on GitHub Pages. |
 
 ## `scripts/`: machine setup
 
