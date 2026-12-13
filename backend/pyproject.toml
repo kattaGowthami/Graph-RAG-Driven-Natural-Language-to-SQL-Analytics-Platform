@@ -1,0 +1,52 @@
+[project]
+name = "nl2sql-analytics-backend"
+version = "0.1.0"
+description = "Graph RAG–Driven Natural Language to SQL Analytics Platform: FastAPI + LangGraph backend"
+readme = "../README.md"
+requires-python = ">=3.12,<3.14"
+dependencies = [
+    "fastapi>=0.115",
+    "uvicorn[standard]>=0.32",
+    "pydantic>=2.9",
+    "pydantic-settings>=2.6",
+    "sqlalchemy>=2.0.36",
+    "psycopg[binary]>=3.2",
+    "langgraph>=0.2.60",
+    "langchain-core>=0.3.30",
+    "langchain-ollama>=0.2.3",
+    "sqlglot>=26.0",
+    "pyyaml>=6.0",
+    "httpx>=0.27",
+    "langchain-openai>=1.8.9",
+    "langchain-google-genai>=4.6.0",
+    "langchain-anthropic>=1.9.1",
+]
+
+[dependency-groups]
+dev = [
+    "faker>=33.0",
+    "pytest>=8.3",
+    "ruff>=0.8",
+]
+notebook = [
+    "jupyterlab>=4.3",
+    "ipykernel>=6.29",
+    "pandas>=2.2",
+    "matplotlib>=3.9",
+]
+
+[tool.uv]
+package = false
+default-groups = ["dev", "notebook"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["."]
+
+[tool.ruff]
+line-length = 120
+target-version = "py312"
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "UP", "B"]
+ignore = ["E402"]

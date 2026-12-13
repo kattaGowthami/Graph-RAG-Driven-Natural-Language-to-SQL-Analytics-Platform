@@ -1,0 +1,141 @@
+# Business metadata for the supply_chain schema.
+# Phase 1: all of this is passed to the SQL agent.
+# Phase 2: it becomes the nodes and edges of the Graph RAG knowledge graph.
+schema: supply_chain
+tables:
+  - name: suppliers
+    description: Vendors that supply products. One row per supplier.
+    primary_key: supplier_id
+    columns:
+      - {name: supplier_id, type: integer, description: Unique supplier id}
+      - {name: supplier_name, type: text, description: Company name of the supplier}
+      - {name: country, type: text, description: Supplier country, examples: [USA, China, India, Germany, Mexico]}
+      - {name: city, type: text, description: Supplier city}
+      - {name: contact_email, type: text, description: Sales contact email}
+      - {name: rating, type: numeric, description: Supplier quality rating from 1.0 (poor) to 5.0 (excellent)}
+      - {name: lead_time_days, type: integer, description: Typical days from purchase order to receipt}
+      - {name: payment_terms, type: text, description: Payment terms we have with the supplier, examples: [NET15, NET30, NET45, NET60]}
+      - {name: is_active, type: boolean, description: Whether we still buy from this supplier}
+      - {name: onboarded_date, type: date, description: Date the supplier was onboarded}
+
+  - name: products
+    description: Product catalogue (SKUs). Each product has one primary supplier.
+    primary_key: product_id
+    columns:
+      - {name: product_id, type: integer, description: Unique product id}
+      - {name: sku, type: text, description: Stock keeping unit code}
+      - {name: product_name, type: text, description: Product display name}
+      - {name: category, type: text, description: Top-level category, examples: [Electronics, Home & Kitchen, Industrial Supplies, Apparel, Food & Beverage, Health & Personal Care, Automotive]}
+      - {name: sub_category, type: text, description: Sub-category within the category, examples: [Laptops, Cookware, Tools, Footwear, Snacks]}
+      - {name: brand, type: text, description: Product brand}
+      - {name: supplier_id, type: integer, description: Primary supplier, references suppliers.supplier_id}
+      - {name: unit_cost, type: numeric, description: Our purchase cost per unit (USD)}
+      - {name: unit_price, type: numeric, description: List selling price per unit (USD)}
+      - {name: weight_kg, type: numeric, description: Shipping weight per unit in kg}
+      - {name: reorder_level, type: integer, description: Default stock level that should trigger a reorder}
+      - {name: is_active, type: boolean, description: Whether the product is still sold}
+      - {name: launched_date, type: date, description: Date the product was launched}
+
+  - name: warehouses
+    description: Distribution centers that hold stock and fulfil orders.
+    primary_key: warehouse_id
+    columns:
+      - {name: warehouse_id, type: integer, description: Unique warehouse id}
+      - {name: warehouse_name, type: text, description: Warehouse name, e.g. 'Dallas Distribution Center'}
+      - {name: city, type: text, description: Warehouse city}
+      - {name: state, type: text, description: Two-letter US state code}
+      - {name: country, type: text, description: Always USA}
+      - {name: region, type: text, description: Sales region, examples: [Northeast, Southeast, Midwest, Southwest, West]}
+      - {name: capacity_units, type: integer, description: Maximum storage capacity in units}
+      - {name: manager_name, type: text, description: Warehouse manager}
+      - {name: opened_date, type: date, description: Date the warehouse opened}
+
+  - name: customers
+    description: Customers who buy from us. One row per customer account.
+    primary_key: customer_id
+    columns:
+      - {name: customer_id, type: integer, description: Unique customer id}
+      - {name: customer_name, type: text, description: Person or company name}
+      - {name: segment, type: text, description: Customer segment, examples: [Retail, Wholesale, Enterprise, Online]}
+      - {name: city, type: text, description: Customer city}
+      - {name: state, type: text, description: Two-letter US state code}
+      - {name: country, type: text, description: Always USA}
+      - {name: region, type: text, description: Sales region, examples: [Northeast, Southeast, Midwest, Southwest, West]}
+      - {name: email, type: text, description: Customer email}
+      - {name: credit_limit, type: numeric, description: Maximum outstanding balance allowed (USD)}
+      - {name: created_date, type: date, description: Date the customer account was created}
+
+  - name: inventory
+    description: Stock position per product per warehouse on a snapshot date (latest snapshot 2026-12-01).
+    primary_key: inventory_id
+    columns:
+      - {name: inventory_id, type: integer, description: Unique row id}
+      - {name: product_id, type: integer, description: References products.product_id}
+      - {name: warehouse_id, type: integer, description: References warehouses.warehouse_id}
+      - {name: quantity_on_hand, type: integer, description: Physical units in the warehouse}
+      - {name: quantity_reserved, type: integer, description: Units already allocated to open orders}
+      - {name: reorder_point, type: integer, description: When available stock falls to this level, reorder}
+      - {name: safety_stock, type: integer, description: Buffer stock to protect against demand spikes}
+      - {name: last_restock_date, type: date, description: Last date stock was received}
+      - {name: snapshot_date, type: date, description: Date of this stock snapshot}
+
+  - name: invoices
+    description: >
+      Sales invoice headers. One row per customer order/invoice. Revenue questions use this table
+      (total_amount includes tax, subtotal excludes tax and is after discounts).
+    primary_key: invoice_id
+    columns:
+      - {name: invoice_id, type: integer, description: Unique invoice id}
+      - {name: invoice_number, type: text, description: Human-readable invoice number, e.g. INV-2025-0001234}
+      - {name: customer_id, type: integer, description: References customers.customer_id}
+      - {name: warehouse_id, type: integer, description: Fulfilling warehouse, references warehouses.warehouse_id}
+      - {name: invoice_date, type: date, description: Date the invoice was issued (the order/sale date)}
+      - {name: due_date, type: date, description: Date payment is due}
+      - {name: status, type: text, description: Payment status, examples: [Paid, Unpaid, Overdue, Partially Paid, Cancelled]}
+      - {name: payment_method, type: text, description: How the customer pays, examples: [Bank Transfer, Credit Card, ACH, Check]}
+      - {name: currency, type: text, description: Always USD}
+      - {name: subtotal, type: numeric, description: Sum of invoice_lines.line_total (after discounts, before tax)}
+      - {name: discount_amount, type: numeric, description: Total discount given on the invoice}
+      - {name: tax_amount, type: numeric, description: Sales tax (8% of subtotal)}
+      - {name: total_amount, type: numeric, description: Amount billed = subtotal + tax_amount}
+      - {name: paid_amount, type: numeric, description: Amount received so far}
+      - {name: paid_date, type: date, description: Date fully paid; NULL if not fully paid}
+
+  - name: invoice_lines
+    description: Line items of each invoice. One row per product on an invoice. Use for product/category level sales.
+    primary_key: line_id
+    columns:
+      - {name: line_id, type: integer, description: Unique line id}
+      - {name: invoice_id, type: integer, description: References invoices.invoice_id}
+      - {name: product_id, type: integer, description: References products.product_id}
+      - {name: quantity, type: integer, description: Units sold}
+      - {name: unit_price, type: numeric, description: Price per unit at time of sale (before discount)}
+      - {name: discount_pct, type: numeric, description: Discount as a fraction, e.g. 0.10 = 10%}
+      - {name: line_total, type: numeric, description: quantity * unit_price * (1 - discount_pct); net sales of the line}
+
+  - name: shipments
+    description: Outbound deliveries. One shipment per non-cancelled invoice.
+    primary_key: shipment_id
+    columns:
+      - {name: shipment_id, type: integer, description: Unique shipment id}
+      - {name: invoice_id, type: integer, description: References invoices.invoice_id}
+      - {name: warehouse_id, type: integer, description: Shipping warehouse, references warehouses.warehouse_id}
+      - {name: carrier, type: text, description: Logistics carrier, examples: [SwiftFreight, OceanLink Logistics, RapidRoute, PrimeHaul, SkyCargo Express]}
+      - {name: shipping_mode, type: text, description: Transport mode, examples: [Ground, Express, Air, Sea]}
+      - {name: ship_date, type: date, description: Date the shipment left the warehouse}
+      - {name: promised_date, type: date, description: Delivery date promised to the customer}
+      - {name: delivered_date, type: date, description: Actual delivery date; NULL if not delivered yet}
+      - {name: status, type: text, description: Shipment status, examples: [Delivered, In Transit, Delayed, Returned, Pending]}
+      - {name: freight_cost, type: numeric, description: Shipping cost paid to the carrier (USD)}
+      - {name: distance_km, type: integer, description: Distance from warehouse to customer in km}
+
+relationships:
+  - {from: products.supplier_id, to: suppliers.supplier_id}
+  - {from: inventory.product_id, to: products.product_id}
+  - {from: inventory.warehouse_id, to: warehouses.warehouse_id}
+  - {from: invoices.customer_id, to: customers.customer_id}
+  - {from: invoices.warehouse_id, to: warehouses.warehouse_id}
+  - {from: invoice_lines.invoice_id, to: invoices.invoice_id}
+  - {from: invoice_lines.product_id, to: products.product_id}
+  - {from: shipments.invoice_id, to: invoices.invoice_id}
+  - {from: shipments.warehouse_id, to: warehouses.warehouse_id}

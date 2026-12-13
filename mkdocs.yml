@@ -1,0 +1,37 @@
+# Documentation site. Preview: uvx --with mkdocs-material mkdocs serve -a localhost:8001
+site_name: Graph RAG–Driven NL to SQL Analytics Platform
+site_description: Documentation for the conversational text-to-SQL analytics platform
+docs_dir: docs
+
+nav:
+  - Home: README.md
+  - 1. Business overview: 01-business-overview.md
+  - 2. How it works: 02-how-it-works.md
+  - 3. Codebase guide: 03-codebase-guide.md
+  - 4. Setup and commands: 04-setup-and-commands.md
+  - 5. Configuration and models: 05-configuration-and-models.md
+
+theme:
+  name: material
+  features:
+    - navigation.instant
+    - navigation.sections
+    - navigation.top
+    - toc.follow
+    - search.highlight
+    - content.code.copy
+  palette:
+    - scheme: default
+      primary: blue
+      toggle: {icon: material/weather-night, name: Dark mode}
+    - scheme: slate
+      primary: blue
+      toggle: {icon: material/weather-sunny, name: Light mode}
+
+markdown_extensions:
+  - tables
+  - admonition
+  - attr_list
+  - toc: {permalink: true}
+  - pymdownx.highlight
+  - pymdownx.superfences

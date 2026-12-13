@@ -1,0 +1,115 @@
+# Business glossary: how business terms map onto the schema.
+terms:
+  - term: Revenue
+    synonyms: [sales, turnover, net sales]
+    definition: Money billed to customers, excluding cancelled invoices.
+    sql_hint: "SUM(invoices.subtotal) WHERE invoices.status <> 'Cancelled' (use total_amount only if tax should be included). For product/category revenue use SUM(invoice_lines.line_total)."
+    tables: [invoices, invoice_lines]
+
+  - term: Gross Margin
+    synonyms: [profit, margin, gross profit]
+    definition: Net sales minus cost of goods sold.
+    sql_hint: "SUM(invoice_lines.line_total - invoice_lines.quantity * products.unit_cost); margin % = that / SUM(line_total)"
+    tables: [invoice_lines, products, invoices]
+
+  - term: Average Order Value
+    synonyms: [AOV, average invoice value, basket size]
+    definition: Average subtotal per non-cancelled invoice.
+    sql_hint: "AVG(invoices.subtotal) WHERE status <> 'Cancelled'"
+    tables: [invoices]
+
+  - term: On-Time Delivery Rate
+    synonyms: [OTD, on time rate, delivery performance]
+    definition: Share of delivered shipments that arrived on or before the promised date.
+    sql_hint: "AVG(CASE WHEN delivered_date <= promised_date THEN 1.0 ELSE 0 END) over shipments WHERE delivered_date IS NOT NULL"
+    tables: [shipments]
+
+  - term: Late Shipment
+    synonyms: [delayed delivery, late delivery]
+    definition: A shipment delivered after the promised date, or still undelivered past the promised date.
+    sql_hint: "delivered_date > promised_date OR (delivered_date IS NULL AND promised_date < CURRENT_DATE)"
+    tables: [shipments]
+
+  - term: Delivery Delay
+    synonyms: [days late, delay days]
+    definition: Number of days a delivered shipment arrived after the promised date.
+    sql_hint: "GREATEST(delivered_date - promised_date, 0)"
+    tables: [shipments]
+
+  - term: Transit Time
+    synonyms: [delivery time, shipping time]
+    definition: Days from ship date to delivery.
+    sql_hint: "delivered_date - ship_date (dates subtract to integer days in Postgres)"
+    tables: [shipments]
+
+  - term: Freight Cost per Order
+    synonyms: [shipping cost per order, logistics cost]
+    definition: Average freight cost per shipment.
+    sql_hint: "AVG(shipments.freight_cost)"
+    tables: [shipments]
+
+  - term: Available Stock
+    synonyms: [available inventory, free stock, ATP]
+    definition: Units that can still be sold.
+    sql_hint: "inventory.quantity_on_hand - inventory.quantity_reserved"
+    tables: [inventory]
+
+  - term: Stockout
+    synonyms: [out of stock, OOS]
+    definition: A product with zero units on hand at a warehouse.
+    sql_hint: "inventory.quantity_on_hand = 0 (use the latest snapshot_date)"
+    tables: [inventory]
+
+  - term: Below Reorder Point
+    synonyms: [needs reorder, low stock, reorder alert]
+    definition: Available stock at or below the reorder point.
+    sql_hint: "(quantity_on_hand - quantity_reserved) <= reorder_point"
+    tables: [inventory]
+
+  - term: Inventory Value
+    synonyms: [stock value, value of inventory]
+    definition: Cost value of stock on hand.
+    sql_hint: "SUM(inventory.quantity_on_hand * products.unit_cost)"
+    tables: [inventory, products]
+
+  - term: Warehouse Utilization
+    synonyms: [capacity utilization, space utilization]
+    definition: Units on hand as a share of warehouse capacity.
+    sql_hint: "SUM(inventory.quantity_on_hand)::numeric / warehouses.capacity_units"
+    tables: [inventory, warehouses]
+
+  - term: Overdue Invoice
+    synonyms: [past due, late payment, outstanding overdue]
+    definition: An invoice not fully paid whose due date has passed.
+    sql_hint: "invoices.status IN ('Overdue', 'Partially Paid') AND due_date < CURRENT_DATE"
+    tables: [invoices]
+
+  - term: Accounts Receivable
+    synonyms: [AR, outstanding balance, receivables, amount owed]
+    definition: Money customers still owe us.
+    sql_hint: "SUM(total_amount - paid_amount) WHERE status IN ('Unpaid', 'Overdue', 'Partially Paid')"
+    tables: [invoices]
+
+  - term: Days Sales Outstanding
+    synonyms: [DSO, days to pay, collection period]
+    definition: Average number of days between invoice date and payment, for paid invoices.
+    sql_hint: "AVG(paid_date - invoice_date) WHERE status = 'Paid'"
+    tables: [invoices]
+
+  - term: Top Customers
+    synonyms: [best customers, biggest customers, key accounts]
+    definition: Customers ranked by revenue.
+    sql_hint: "GROUP BY customers.customer_id, customer_name ORDER BY SUM(invoices.subtotal) DESC"
+    tables: [customers, invoices]
+
+  - term: Supplier Performance
+    synonyms: [vendor performance, supplier quality]
+    definition: Supplier rating and lead time, optionally with the revenue of the products they supply.
+    sql_hint: "suppliers.rating, suppliers.lead_time_days; join products -> invoice_lines for sales"
+    tables: [suppliers, products, invoice_lines]
+
+  - term: Time periods
+    synonyms: [last month, this year, quarter, YTD, MoM, YoY]
+    definition: "Data covers 2024-01-01 to 2026-11-30. Treat 'current date' as CURRENT_DATE. Use DATE_TRUNC('month', invoice_date) for monthly trends and EXTRACT(QUARTER FROM ...) for quarters."
+    sql_hint: "e.g. last month: invoice_date >= DATE_TRUNC('month', CURRENT_DATE) - INTERVAL '1 month' AND invoice_date < DATE_TRUNC('month', CURRENT_DATE)"
+    tables: [invoices, shipments]
