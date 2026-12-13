@@ -7,6 +7,8 @@ Graph-RAG-Driven-Natural-Language-to-SQL-Analytics-Platform/
 ├── README.md                  project summary + quick start (the GitHub front page)
 ├── LICENSE                    MIT open-source license
 ├── mkdocs.yml                 settings for the documentation website (MkDocs Material)
+├── docker-compose.yml         runs Postgres + backend + frontend in containers (see guide 6)
+├── docker/postgres/init-db.sh creates the database roles the first time the Compose Postgres starts
 ├── .github/workflows/         GitHub Actions: ci.yml (lint + tests + build on every push), docs.yml (publish docs to GitHub Pages)
 ├── .gitignore                 files git must never commit (.env, data CSVs, node_modules, .venv, …)
 ├── docs/                      this documentation

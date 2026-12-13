@@ -253,6 +253,16 @@ The notebook reads the connection strings from `backend/.env`. It lists every ta
 shows columns and types, previews data, maps the foreign keys, runs example analyses, and queries the app database's
 user, run, agent-step and feedback logs.
 
+### Docker and deployment
+
+Separate images for the backend (`backend/Dockerfile`) and the frontend (`frontend/Dockerfile`, nginx), plus `docker-compose.yml` to run Postgres + backend + frontend together:
+
+```bash
+docker compose up --build -d     # then http://localhost:3000
+```
+
+Free cloud deployment (Neon Postgres + Render + Gemini) is described step by step in [docs/06-deployment.md](docs/06-deployment.md).
+
 ## API overview
 
 | Method | Path | Purpose |

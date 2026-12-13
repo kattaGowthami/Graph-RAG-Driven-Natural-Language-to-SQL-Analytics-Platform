@@ -1,0 +1,58 @@
+# Whole platform in containers: Postgres + backend + frontend.
+#   docker compose up --build -d          then open http://localhost:3000
+# First run only, load the data (CSVs from data/):
+#   docker compose run --rm backend python scripts/load_domain_data.py --data /data
+#   docker compose run --rm backend python scripts/init_app_db.py
+# LLM keys and model names are read from backend/.env (database URLs below override the ones in it).
+
+services:
+  db:
+    image: pgvector/pgvector:pg17
+    environment:
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: postgres
+      SC_ADMIN_PASS: sc_admin_pass
+      SC_READER_PASS: sc_reader_pass
+      APP_PASS: app_pass
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+      - ./docker/postgres/init-db.sh:/docker-entrypoint-initdb.d/10-init-db.sh:ro
+    ports:
+      - "5433:5432"   # 5433 on your machine, so it doesn't clash with a local Postgres on 5432
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres"]
+      interval: 5s
+      retries: 10
+
+  backend:
+    build: ./backend
+    env_file:
+      - path: backend/.env
+        required: false
+    environment:
+      APP_DATABASE_URL: postgresql+psycopg://app_user:app_pass@db:5432/analytics_app
+      DOMAIN_ADMIN_URL: postgresql+psycopg://sc_admin:sc_admin_pass@db:5432/supply_chain
+      DOMAIN_READONLY_URL: postgresql+psycopg://sc_reader:sc_reader_pass@db:5432/supply_chain
+      # Ollama running on your computer (start it with OLLAMA_HOST=0.0.0.0 so containers can reach it).
+      OLLAMA_BASE_URL: http://host.docker.internal:11434
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    volumes:
+      - ./data:/data:ro
+    depends_on:
+      db:
+        condition: service_healthy
+    ports:
+      - "8000:8000"
+
+  frontend:
+    build: ./frontend
+    environment:
+      BACKEND_URL: http://backend:8000
+    depends_on:
+      - backend
+    ports:
+      - "3000:8080"
+
+volumes:
+  pgdata:

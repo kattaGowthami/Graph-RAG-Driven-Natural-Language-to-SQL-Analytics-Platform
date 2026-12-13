@@ -52,3 +52,23 @@ jobs:
 
       - run: npm ci
       - run: npm run build
+
+  docker:
+    name: Docker images (build only)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build backend image
+        run: docker build -t nl2sql-backend ./backend
+      - name: Build frontend image
+        run: docker build -t nl2sql-frontend ./frontend
+      - name: Check the nginx config renders and is valid
+        run: |
+          docker run --rm -e BACKEND_URL=http://example.com nl2sql-frontend \
+            sh -c '/docker-entrypoint.d/20-envsubst-on-templates.sh && nginx -t'
+      - name: Check the backend image starts
+        run: |
+          docker run -d --name be -p 8000:8000 nl2sql-backend
+          for i in $(seq 1 20); do curl -fsS localhost:8000/docs >/dev/null && break; sleep 1; done
+          curl -fsS localhost:8000/docs >/dev/null && echo "backend is up"
+          docker logs be | tail -20
