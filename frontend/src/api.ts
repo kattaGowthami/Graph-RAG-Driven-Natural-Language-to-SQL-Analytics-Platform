@@ -23,6 +23,10 @@ export function storeUser(user: User | null) {
   else localStorage.removeItem(USER_KEY);
 }
 
+// Where the backend lives. Empty = same origin (Vite dev proxy or the nginx container forward /api).
+// Set VITE_API_BASE=https://your-backend.example.com at build time when the UI is hosted separately.
+const API_BASE = (import.meta.env.VITE_API_BASE ?? "").replace(/\/$/, "");
+
 function headers(): HeadersInit {
   const user = getStoredUser();
   return {
@@ -32,7 +36,7 @@ function headers(): HeadersInit {
 }
 
 async function request<T>(method: string, path: string, body?: unknown): Promise<T> {
-  const res = await fetch(`/api${path}`, {
+  const res = await fetch(`${API_BASE}/api${path}`, {
     method,
     headers: headers(),
     body: body === undefined ? undefined : JSON.stringify(body),
@@ -73,7 +77,7 @@ export async function streamChat(
   onEvent: (e: StreamEvent) => void,
   signal?: AbortSignal,
 ): Promise<void> {
-  const res = await fetch("/api/chat/stream", {
+  const res = await fetch(`${API_BASE}/api/chat/stream`, {
     method: "POST",
     headers: headers(),
     body: JSON.stringify({ question, session_id: sessionId }),
