@@ -63,7 +63,7 @@ terms:
   - term: Stockout
     synonyms: [out of stock, OOS]
     definition: A product with zero units on hand at a warehouse.
-    sql_hint: "inventory.quantity_on_hand = 0 (use the latest snapshot_date)"
+    sql_hint: "inventory.quantity_on_hand = 0 AND inventory.snapshot_date = (SELECT MAX(snapshot_date) FROM inventory). Never compare snapshot_date with CURRENT_DATE."
     tables: [inventory]
 
   - term: Below Reorder Point
