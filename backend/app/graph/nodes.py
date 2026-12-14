@@ -13,6 +13,7 @@ from app.graph import prompts
 from app.graph.state import AgentDeps, AgentState, SQLAttempt
 from app.llm.base import LLMError
 from app.schemas.agents import ChartSpec, InsightReport, IntentDecision, QueryResult, SQLGeneration
+from app.services.metadata import get_full_provider
 from app.services.sql_validator import validate_sql
 
 
@@ -57,13 +58,26 @@ def route_after_router(state: AgentState) -> str:
 
 
 def load_schema_context(state: AgentState, config: RunnableConfig) -> dict[str, Any]:
+    """Full schema (baseline) or Graph RAG retrieval, depending on SCHEMA_CONTEXT_MODE."""
     d = _deps(config)
     start = time.perf_counter()
-    ctx = d.schema_provider.get_context(state.standalone_question or state.question)
-    d.tracker.record(node="load_schema_context", agent="system", status="ok", latency_ms=_ms(start),
-                     input={"mode": ctx.mode},
-                     output={"tables": ctx.tables, "chars": len(ctx.text), "approx_tokens": len(ctx.text) // 4})
-    return {"schema_mode": ctx.mode, "schema_context": ctx.text, "allowed_tables": ctx.tables}
+    question = state.standalone_question or state.question
+    previous_sql = next((t.sql for t in reversed(state.history) if t.sql), None)
+    status, error = "ok", None
+    try:
+        ctx = d.schema_provider.get_context(question, previous_sql=previous_sql)
+    except Exception as e:  # noqa: BLE001 - e.g. Neo4j unreachable mid-run
+        if not d.settings.graph_rag_fallback_full:
+            raise
+        status, error = "fallback", f"{d.schema_provider.mode} failed, used the full schema: {e}"
+        ctx = get_full_provider().get_context(question)
+    d.tracker.record(node="load_schema_context", agent="system", status=status, latency_ms=_ms(start),
+                     input={"mode": ctx.mode, "question": question, "previous_sql": bool(previous_sql)},
+                     output={"tables": ctx.tables, "chars": len(ctx.text), "approx_tokens": len(ctx.text) // 4,
+                             **ctx.details},
+                     error=error)
+    return {"schema_mode": ctx.mode, "schema_context": ctx.text,
+            "allowed_tables": ctx.allowed_tables or ctx.tables}
 
 
 # --------------------------------------------------------------------------- SQL agent loop

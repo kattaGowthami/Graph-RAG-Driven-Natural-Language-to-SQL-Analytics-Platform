@@ -15,5 +15,5 @@ The short version of the project:
 > A person types a business question in plain English ("Which carriers deliver late most often?").
 > A team of AI agents turns it into SQL, runs it on the company database, draws a chart and explains the result.
 > Every question, every agent call and every piece of feedback is stored, so the system can be measured and improved.
-> Later, **Graph RAG** will make the SQL agent smarter on big databases by sending it only the relevant parts of the
-> schema instead of all of it.
+> **Graph RAG** makes the SQL agent work on big databases by sending it only the relevant parts of the schema, retrieved from a knowledge graph ([guide 7](07-graph-rag.md)).
+

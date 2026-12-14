@@ -28,7 +28,7 @@ tables:
       - {name: category, type: text, description: Top-level category, examples: [Electronics, Home & Kitchen, Industrial Supplies, Apparel, Food & Beverage, Health & Personal Care, Automotive]}
       - {name: sub_category, type: text, description: Sub-category within the category, examples: [Laptops, Cookware, Tools, Footwear, Snacks]}
       - {name: brand, type: text, description: Product brand}
-      - {name: supplier_id, type: integer, description: Primary supplier, references suppliers.supplier_id}
+      - {name: supplier_id, type: integer, description: "Primary supplier, references suppliers.supplier_id"}
       - {name: unit_cost, type: numeric, description: Our purchase cost per unit (USD)}
       - {name: unit_price, type: numeric, description: List selling price per unit (USD)}
       - {name: weight_kg, type: numeric, description: Shipping weight per unit in kg}
@@ -41,7 +41,7 @@ tables:
     primary_key: warehouse_id
     columns:
       - {name: warehouse_id, type: integer, description: Unique warehouse id}
-      - {name: warehouse_name, type: text, description: Warehouse name, e.g. 'Dallas Distribution Center'}
+      - {name: warehouse_name, type: text, description: "Warehouse name, e.g. 'Dallas Distribution Center'"}
       - {name: city, type: text, description: Warehouse city}
       - {name: state, type: text, description: Two-letter US state code}
       - {name: country, type: text, description: Always USA}
@@ -74,7 +74,7 @@ tables:
       - {name: warehouse_id, type: integer, description: References warehouses.warehouse_id}
       - {name: quantity_on_hand, type: integer, description: Physical units in the warehouse}
       - {name: quantity_reserved, type: integer, description: Units already allocated to open orders}
-      - {name: reorder_point, type: integer, description: When available stock falls to this level, reorder}
+      - {name: reorder_point, type: integer, description: "When available stock falls to this level, reorder"}
       - {name: safety_stock, type: integer, description: Buffer stock to protect against demand spikes}
       - {name: last_restock_date, type: date, description: Last date stock was received}
       - {name: snapshot_date, type: date, description: Date of this stock snapshot}
@@ -86,15 +86,15 @@ tables:
     primary_key: invoice_id
     columns:
       - {name: invoice_id, type: integer, description: Unique invoice id}
-      - {name: invoice_number, type: text, description: Human-readable invoice number, e.g. INV-2025-0001234}
+      - {name: invoice_number, type: text, description: "Human-readable invoice number, e.g. INV-2025-0001234"}
       - {name: customer_id, type: integer, description: References customers.customer_id}
-      - {name: warehouse_id, type: integer, description: Fulfilling warehouse, references warehouses.warehouse_id}
+      - {name: warehouse_id, type: integer, description: "Fulfilling warehouse, references warehouses.warehouse_id"}
       - {name: invoice_date, type: date, description: Date the invoice was issued (the order/sale date)}
       - {name: due_date, type: date, description: Date payment is due}
       - {name: status, type: text, description: Payment status, examples: [Paid, Unpaid, Overdue, Partially Paid, Cancelled]}
       - {name: payment_method, type: text, description: How the customer pays, examples: [Bank Transfer, Credit Card, ACH, Check]}
       - {name: currency, type: text, description: Always USD}
-      - {name: subtotal, type: numeric, description: Sum of invoice_lines.line_total (after discounts, before tax)}
+      - {name: subtotal, type: numeric, description: "Sum of invoice_lines.line_total (after discounts, before tax)"}
       - {name: discount_amount, type: numeric, description: Total discount given on the invoice}
       - {name: tax_amount, type: numeric, description: Sales tax (8% of subtotal)}
       - {name: total_amount, type: numeric, description: Amount billed = subtotal + tax_amount}
@@ -110,7 +110,7 @@ tables:
       - {name: product_id, type: integer, description: References products.product_id}
       - {name: quantity, type: integer, description: Units sold}
       - {name: unit_price, type: numeric, description: Price per unit at time of sale (before discount)}
-      - {name: discount_pct, type: numeric, description: Discount as a fraction, e.g. 0.10 = 10%}
+      - {name: discount_pct, type: numeric, description: "Discount as a fraction, e.g. 0.10 = 10%"}
       - {name: line_total, type: numeric, description: quantity * unit_price * (1 - discount_pct); net sales of the line}
 
   - name: shipments
@@ -119,7 +119,7 @@ tables:
     columns:
       - {name: shipment_id, type: integer, description: Unique shipment id}
       - {name: invoice_id, type: integer, description: References invoices.invoice_id}
-      - {name: warehouse_id, type: integer, description: Shipping warehouse, references warehouses.warehouse_id}
+      - {name: warehouse_id, type: integer, description: "Shipping warehouse, references warehouses.warehouse_id"}
       - {name: carrier, type: text, description: Logistics carrier, examples: [SwiftFreight, OceanLink Logistics, RapidRoute, PrimeHaul, SkyCargo Express]}
       - {name: shipping_mode, type: text, description: Transport mode, examples: [Ground, Express, Air, Sea]}
       - {name: ship_date, type: date, description: Date the shipment left the warehouse}

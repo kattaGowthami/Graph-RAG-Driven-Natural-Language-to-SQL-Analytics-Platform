@@ -73,10 +73,11 @@ RESULT = QueryResult(
 )
 
 
-def run(llm, execute, max_attempts=3, datasource=None):
+def run(llm, execute, max_attempts=3, datasource=None, schema_provider=None):
     tracker = MemoryTracker()
     deps = AgentDeps(llm=llm, datasource=datasource or FakeDataSource(execute), tracker=tracker,
-                     schema_provider=FullSchemaProvider(), settings=Settings(max_sql_attempts=max_attempts))
+                     schema_provider=schema_provider or FullSchemaProvider(),
+                     settings=Settings(max_sql_attempts=max_attempts))
     final = build_graph().invoke(AgentState(run_id=str(tracker.run_id), question="On-time rate by carrier?"),
                                  config={"configurable": {"deps": deps}})
     return final, tracker

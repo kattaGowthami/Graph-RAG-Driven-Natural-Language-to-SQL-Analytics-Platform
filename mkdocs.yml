@@ -15,6 +15,7 @@ nav:
   - 4. Setup and commands: 04-setup-and-commands.md
   - 5. Configuration and models: 05-configuration-and-models.md
   - 6. Docker and deployment: 06-deployment.md
+  - 7. Graph RAG: 07-graph-rag.md
 
 theme:
   name: material

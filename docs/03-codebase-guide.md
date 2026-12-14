@@ -49,6 +49,7 @@ What it creates:
 
 | File | What it does |
 |---|---|
+| `knowledge_graph.ipynb` | Builds the Graph RAG knowledge graph in Neo4j step by step (nodes, relationships, indexes, with the actual Cypher), shows the properties of every kind of node, the glossary in the graph, example graph queries (join paths, values) and retrieval for a question. See [Graph RAG](07-graph-rag.md). |
 | `explore_postgres.ipynb` | A Jupyter notebook: a document mixing code, tables and charts that you run cell by cell. It connects to both databases using `backend/.env` and shows row and column counts, columns and types, data previews, foreign keys, example analyses (revenue trend, carrier on-time rate, stockouts, receivables), plus the app logs (users, runs, per-agent stats, feedback). The last cell is scratch space for your own SQL. |
 
 Use the kernel `backend/.venv/bin/python` (see [Setup and commands](04-setup-and-commands.md#notebook)).
@@ -155,7 +156,7 @@ app/
 |---|---|
 | `chat_service.py` | Runs one chat turn from start to finish: creates or opens the chat, saves the question, opens a `QueryRun`, loads the last 3 turns as memory, streams the graph and turns each step into SSE events (including partial results), then saves the answer, tokens, latency and result preview. Also converts database rows to API responses. |
 | `sql_validator.py` | The safety check for generated SQL, using sqlglot (see [How it works → Safety](02-how-it-works.md#safety-why-the-agent-cant-damage-the-database)). Works for any SQL dialect. |
-| `metadata.py` | Loads `metadata/tables.yaml` and `glossary.yaml` into Pydantic models and renders them as prompt text. `SchemaContextProvider` is the interface Graph RAG will implement; `FullSchemaProvider` is today's version (everything). |
+| `metadata.py` | Loads `metadata/tables.yaml` and `glossary.yaml` into Pydantic models (strict: an unquoted comma that splits a description is an error) and renders them as prompt text. `SchemaContextProvider` is the interface; `FullSchemaProvider` sends everything, `get_schema_provider()` picks full or Graph RAG from `SCHEMA_CONTEXT_MODE` and falls back to the full schema if the graph is unavailable. |
 | `tracker.py` | `RunTracker`: writes one `agent_steps` row per step (thread-safe, because chart and insight run in parallel) and adds up tokens per run. Logging problems never break an answer. |
 
 ### `backend/metadata/`: business knowledge for the agents
@@ -165,7 +166,18 @@ app/
 | `tables.yaml` | Each table and column described in business language, with example values and relationships (join keys). This is how the LLM knows what `promised_date` means. Better descriptions mean better SQL. |
 | `glossary.yaml` | Business terms → definitions + SQL hints (revenue, OTD, stockout, AR, DSO, …). Translates managers' words into SQL. |
 
-In phase 2 these files become the **nodes and edges of the Graph RAG knowledge graph**.
+They are also the source of the **Graph RAG knowledge graph**: rebuild it after editing them (`uv run python scripts/build_knowledge_graph.py`).
+
+#### `app/rag/`: Graph RAG
+
+| File | What it does |
+|---|---|
+| `knowledge_graph.py` | Turns the metadata into nodes (Table, Column, Term, Value) and edges (HAS_COLUMN, REFERENCES, JOINS, HAS_VALUE, DEFINED_ON, USES_COLUMN). Pure Python. |
+| `graph_store.py` | `GraphStore` interface with two implementations: `Neo4jGraphStore` (Cypher, full-text and vector indexes, shortest join paths) and `InMemoryGraphStore` (same operations in Python, for tests and `GRAPH_STORE=memory`). |
+| `retriever.py` | `GraphRAGSchemaProvider`: search → expand → pick tables → join paths → pick columns → compact context, with a full trace of each step. |
+| `factory.py` | Builds the store, the embedder and the provider from settings. |
+
+The embedding clients are in `app/llm/embeddings.py` (Ollama, OpenAI, Gemini).
 
 ### `backend/scripts/`: data scripts
 
@@ -173,6 +185,8 @@ In phase 2 these files become the **nodes and edges of the Graph RAG knowledge g
 |---|---|---|
 | `generate_data.py` | Creates the 8 synthetic CSVs in `data/` (fixed seed, with planted patterns). | `uv run python scripts/generate_data.py` |
 | `load_domain_data.py` | Runs `sql/domain_schema.sql` (drops and recreates the tables), bulk-loads the CSVs with `COPY`, and gives `sc_reader` read-only access. | `uv run python scripts/load_domain_data.py` |
+| `build_knowledge_graph.py` | (Re)builds the Graph RAG knowledge graph in Neo4j from `metadata/*.yaml`, with embeddings. Run after changing the metadata. | `uv run python scripts/build_knowledge_graph.py` |
+| `eval_retrieval.py` | Scores schema retrieval (full vs Graph RAG) on `eval/questions.yaml` or `--set holdout`: tables found, precision, columns, tokens. No LLM needed. | `uv run python scripts/eval_retrieval.py` |
 | `init_app_db.py` | Creates schema `app` and its 6 tables in `analytics_app`. Safe to re-run (existing tables are kept). | `uv run python scripts/init_app_db.py` |
 
 ### `backend/sql/`

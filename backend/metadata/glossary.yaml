@@ -6,6 +6,12 @@ terms:
     sql_hint: "SUM(invoices.subtotal) WHERE invoices.status <> 'Cancelled' (use total_amount only if tax should be included). For product/category revenue use SUM(invoice_lines.line_total)."
     tables: [invoices, invoice_lines]
 
+  - term: Units Sold
+    synonyms: [units, quantity sold, sales volume, volume, sell, sold]
+    definition: Number of product units sold on invoices.
+    sql_hint: "SUM(invoice_lines.quantity), excluding lines of cancelled invoices (join invoices, status <> 'Cancelled')"
+    tables: [invoice_lines]
+
   - term: Gross Margin
     synonyms: [profit, margin, gross profit]
     definition: Net sales minus cost of goods sold.
