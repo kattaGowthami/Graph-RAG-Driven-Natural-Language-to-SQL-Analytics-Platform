@@ -48,11 +48,19 @@ class GlossaryTerm(BaseModel):
     tables: list[str] = Field(default_factory=list)
 
 
+class SQLExample(BaseModel):
+    """A question with a known-correct SQL query (metadata/examples.yaml)."""
+
+    question: str
+    sql: str
+
+
 class Catalog(BaseModel):
     schema_name: str
     tables: list[TableMeta]
     relationships: list[Relationship]
     glossary: list[GlossaryTerm]
+    examples: list[SQLExample] = Field(default_factory=list)
 
     @property
     def table_names(self) -> set[str]:
@@ -77,7 +85,13 @@ def load_catalog(metadata_dir: Path | None = None) -> Catalog:
         tables=[TableMeta.model_validate(t) for t in tables_doc["tables"]],
         relationships=[Relationship.model_validate(r) for r in tables_doc.get("relationships", [])],
         glossary=[GlossaryTerm.model_validate(g) for g in glossary_doc.get("terms", [])],
+        examples=[SQLExample.model_validate(e) for e in _examples_doc(d).get("examples", [])],
     )
+
+
+def _examples_doc(d: Path) -> dict:
+    path = d / "examples.yaml"
+    return yaml.safe_load(path.read_text(encoding="utf-8")) or {} if path.exists() else {}
 
 
 def render_tables(catalog: Catalog, tables: list[TableMeta],

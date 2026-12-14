@@ -7,6 +7,8 @@ Nodes (every node also carries the label `Meta` and a unique `key`):
     (:Column {key: "invoices.status"})
     (:Term   {key: "term:Revenue"})                  business glossary term
     (:Value  {key: "invoices.status=Overdue"})       example value of a categorical column
+    (:Example {key: "example:3"})                    a solved question + its correct SQL (few-shot memory);
+                                                     NOT labelled Meta: searched separately from the schema
 
 Edges:
     (Table)-[:HAS_COLUMN]->(Column)
@@ -15,6 +17,7 @@ Edges:
     (Column)-[:HAS_VALUE]->(Value)
     (Term)-[:DEFINED_ON]->(Table)                    tables the glossary term is computed from
     (Term)-[:USES_COLUMN]->(Column)                  columns named in the term's SQL hint
+    (Example)-[:USES_TABLE]->(Table)                 tables the example's SQL reads
 """
 
 from __future__ import annotations
@@ -31,7 +34,7 @@ _WORD = re.compile(r"[a-z_][a-z0-9_]*")
 
 @dataclass
 class KGNode:
-    label: str  # Table | Column | Term | Value
+    label: str  # Table | Column | Term | Value | Example
     key: str
     props: dict
     search_text: str  # what keyword (full-text) search matches against
@@ -122,10 +125,28 @@ def build_knowledge_graph(catalog: Catalog) -> KnowledgeGraph:
         for col in sorted(_hint_columns(g.sql_hint, g.tables, columns_by_table)):
             edges.append(KGEdge("USES_COLUMN", k, col))
 
+    known = set(columns_by_table)
+    for i, ex in enumerate(catalog.examples):
+        k = f"example:{i}"
+        nodes.append(KGNode(label="Example", key=k, props={"question": ex.question, "sql": ex.sql.strip()},
+                            search_text=ex.question, embed_text=ex.question))
+        for tname in sorted(_sql_tables(ex.sql) & known):
+            edges.append(KGEdge("USES_TABLE", k, tname))
+
     fingerprint = hashlib.sha256(
         repr(([(n.key, n.embed_text) for n in nodes], [(e.type, e.src, e.dst) for e in edges])).encode()
     ).hexdigest()[:16]
     return KnowledgeGraph(nodes=nodes, edges=edges, fingerprint=fingerprint)
+
+
+def _sql_tables(sql: str) -> set[str]:
+    import sqlglot
+    from sqlglot import exp
+
+    try:
+        return {t.name for t in sqlglot.parse_one(sql, read="postgres").find_all(exp.Table)}
+    except Exception:  # noqa: BLE001
+        return set()
 
 
 def _hint_columns(hint: str, term_tables: list[str], columns_by_table: dict[str, set[str]]) -> set[str]:

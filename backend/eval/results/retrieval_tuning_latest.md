@@ -4,9 +4,9 @@ Store: neo4j · embeddings: ollama:nomic-embed-text · max_tables=4 threshold=0.
 
 | Setup | All needed tables | Table recall | Table precision | Column recall (described) | Avg tokens | Token reduction |
 |---|---|---|---|---|---|---|
-| full schema | 100.0% | 1.0 | 0.224 | 1.0 | 2670 | - |
-| graph_rag keyword | 100.0% | 1.0 | 0.787 | 0.978 | 521 | 80% |
-| graph_rag keyword+vector | 100.0% | 1.0 | 0.877 | 0.983 | 537 | 80% |
+| full schema | 100.0% | 1.0 | 0.224 | 1.0 | 2694 | - |
+| graph_rag keyword | 100.0% | 1.0 | 0.787 | 0.978 | 522 | 81% |
+| graph_rag keyword+vector | 100.0% | 1.0 | 0.877 | 0.983 | 641 | 76% |
 
 ## Misses (graph_rag keyword+vector)
 

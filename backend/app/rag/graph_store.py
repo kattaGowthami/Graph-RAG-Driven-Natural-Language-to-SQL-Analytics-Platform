@@ -20,7 +20,8 @@ from app.rag.knowledge_graph import KnowledgeGraph
 
 FULLTEXT_INDEX = "meta_fulltext"
 VECTOR_INDEX = "meta_vector"
-NODE_LABELS = ("Table", "Column", "Term", "Value")
+EXAMPLE_INDEX = "example_vector"
+NODE_LABELS = ("Table", "Column", "Term", "Value")  # schema nodes, labelled Meta and searched for seeds
 
 STOPWORDS = frozenset("""
 a an and are as at be by can do does for from get give has have how i in is it its last me my next of on or our
@@ -49,6 +50,13 @@ class SeedTarget:
 
 
 @dataclass(frozen=True)
+class ExampleHit:
+    question: str
+    sql: str
+    score: float
+
+
+@dataclass(frozen=True)
 class JoinPath:
     tables: tuple[str, ...]
     joins: tuple[str, ...]  # "a.x = b.y" for each hop
@@ -68,6 +76,8 @@ class GraphStore(Protocol):
     def join_paths(self, pairs: list[tuple[str, str]]) -> dict[tuple[str, str], list[JoinPath]]: ...
 
     def column_similarities(self, tables: list[str], vector: list[float]) -> dict[str, float]: ...
+
+    def similar_examples(self, vector: list[float], k: int) -> list[ExampleHit]: ...
 
     def rebuild(self, kg: KnowledgeGraph, embeddings: dict[str, list[float]] | None, embedding: str | None) -> dict:
         ...
@@ -120,8 +130,10 @@ class Neo4jGraphStore:
 
     def rebuild(self, kg: KnowledgeGraph, embeddings: dict[str, list[float]] | None, embedding: str | None) -> dict:
         self._q("MATCH (n:Meta) DETACH DELETE n")
+        self._q("MATCH (n:Example) DETACH DELETE n")
         self._q("MATCH (m:MetaInfo) DELETE m")
         self._q("CREATE CONSTRAINT meta_key IF NOT EXISTS FOR (n:Meta) REQUIRE n.key IS UNIQUE")
+        self._q("CREATE CONSTRAINT example_key IF NOT EXISTS FOR (n:Example) REQUIRE n.key IS UNIQUE")
         for label in NODE_LABELS:
             rows = [{"key": n.key, "props": {k: v for k, v in n.props.items() if v is not None},
                      "search_text": n.search_text, "embed_text": n.embed_text,
@@ -132,23 +144,31 @@ class Neo4jGraphStore:
                             CREATE (n:Meta:{label})
                             SET n = r.props, n.key = r.key, n.search_text = r.search_text,
                                 n.embed_text = r.embed_text, n.embedding = r.embedding""", rows=rows)
+        examples = [{"key": n.key, "props": n.props, "embedding": (embeddings or {}).get(n.key)}
+                    for n in kg.nodes if n.label == "Example"]
+        if examples:
+            self._q("""UNWIND $rows AS r
+                       CREATE (n:Example) SET n = r.props, n.key = r.key, n.embedding = r.embedding""", rows=examples)
         by_type: dict[str, list[dict]] = defaultdict(list)
         for e in kg.edges:
             by_type[e.type].append({"src": e.src, "dst": e.dst, "props": e.props})
         for etype, rows in by_type.items():
             self._q(f"""UNWIND $rows AS r
-                        MATCH (a:Meta {{key: r.src}}), (b:Meta {{key: r.dst}})
+                        MATCH (a {{key: r.src}}), (b:Meta {{key: r.dst}})
+                        WHERE a:Meta OR a:Example
                         CREATE (a)-[e:{etype}]->(b) SET e = r.props""", rows=rows)
 
         self._q(f"DROP INDEX {FULLTEXT_INDEX} IF EXISTS")
         self._q(f"""CREATE FULLTEXT INDEX {FULLTEXT_INDEX} FOR (n:{'|'.join(NODE_LABELS)}) ON EACH [n.search_text]
                     OPTIONS {{indexConfig: {{`fulltext.analyzer`: 'english'}}}}""")
         self._q(f"DROP INDEX {VECTOR_INDEX} IF EXISTS")
+        self._q(f"DROP INDEX {EXAMPLE_INDEX} IF EXISTS")
         info = _build_info(kg, embeddings, embedding)
         if embeddings:
-            self._q(f"""CREATE VECTOR INDEX {VECTOR_INDEX} FOR (n:Meta) ON n.embedding
-                        OPTIONS {{indexConfig: {{`vector.dimensions`: {int(info['dims'])},
-                                                 `vector.similarity_function`: 'cosine'}}}}""")
+            for index, label in ((VECTOR_INDEX, "Meta"), (EXAMPLE_INDEX, "Example")):
+                self._q(f"""CREATE VECTOR INDEX {index} FOR (n:{label}) ON n.embedding
+                            OPTIONS {{indexConfig: {{`vector.dimensions`: {int(info['dims'])},
+                                                     `vector.similarity_function`: 'cosine'}}}}""")
         self._q("CALL db.awaitIndexes(300)")
         self._q("CREATE (m:MetaInfo) SET m = $info", info=info)
         return info
@@ -209,6 +229,14 @@ class Neo4jGraphStore:
             out[(r["a"], r["b"])].append(JoinPath(tuple(r["tables"]), tuple(r["joins"])))
         return dict(out)
 
+    def similar_examples(self, vector: list[float], k: int) -> list[ExampleHit]:
+        try:
+            rows = self._q(f"""CALL db.index.vector.queryNodes('{EXAMPLE_INDEX}', $k, $v) YIELD node, score
+                               RETURN node.question AS question, node.sql AS sql, score""", k=k, v=vector)
+        except Exception:  # noqa: BLE001 - graph built before examples existed: no index yet
+            return []
+        return [ExampleHit(r["question"], r["sql"], float(r["score"])) for r in rows]
+
     def column_similarities(self, tables: list[str], vector: list[float]) -> dict[str, float]:
         rows = self._q("""
             MATCH (t:Meta:Table)-[:HAS_COLUMN]->(c:Column)
@@ -260,12 +288,14 @@ class InMemoryGraphStore:
             if e.type == "JOINS":
                 self._joins[e.src].append((e.dst, e.props["on"]))
                 self._joins[e.dst].append((e.src, e.props["on"]))
-        self._tokens = {n.key: {_stem(t) for t in _TOKEN.findall(n.search_text.lower())} for n in kg.nodes}
+        self._examples = [n for n in kg.nodes if n.label == "Example"]
+        schema_nodes = [n for n in kg.nodes if n.label != "Example"]
+        self._tokens = {n.key: {_stem(t) for t in _TOKEN.findall(n.search_text.lower())} for n in schema_nodes}
         df: dict[str, int] = defaultdict(int)
         for toks in self._tokens.values():
             for t in toks:
                 df[t] += 1
-        self._idf = {t: math.log(1 + len(kg.nodes) / c) for t, c in df.items()}
+        self._idf = {t: math.log(1 + len(schema_nodes) / c) for t, c in df.items()}
         self._info = _build_info(kg, embeddings, embedding)
         return self._info
 
@@ -273,13 +303,16 @@ class InMemoryGraphStore:
         terms = {_stem(t) for t in query_terms(text)}
         scored = []
         for n in self._kg.nodes:
+            if n.key not in self._tokens:
+                continue
             score = sum(self._idf.get(t, 0.0) for t in terms & self._tokens[n.key])
             if score > 0:
                 scored.append(Hit(n.key, n.label, score / math.sqrt(len(self._tokens[n.key]) or 1)))
         return sorted(scored, key=lambda h: -h.score)[:k]
 
     def vector_search(self, vector: list[float], k: int) -> list[Hit]:
-        scored = [Hit(key, self._kg.node(key).label, (1 + _cosine(vector, v)) / 2) for key, v in self._emb.items()]
+        scored = [Hit(key, self._kg.node(key).label, (1 + _cosine(vector, v)) / 2) for key, v in self._emb.items()
+                  if key in self._tokens]
         return sorted(scored, key=lambda h: -h.score)[:k]
 
     def seed_targets(self, keys: list[str]) -> list[SeedTarget]:
@@ -324,6 +357,11 @@ class InMemoryGraphStore:
                 elif best is None and len(path[0]) <= 6:
                     queue.append(path)
         return paths
+
+    def similar_examples(self, vector: list[float], k: int) -> list[ExampleHit]:
+        scored = [ExampleHit(n.props["question"], n.props["sql"], (1 + _cosine(vector, self._emb[n.key])) / 2)
+                  for n in self._examples if n.key in self._emb]
+        return sorted(scored, key=lambda e: -e.score)[:k]
 
     def column_similarities(self, tables: list[str], vector: list[float]) -> dict[str, float]:
         return {key: _cosine(vector, v) for key, v in self._emb.items()

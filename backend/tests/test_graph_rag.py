@@ -17,7 +17,7 @@ from app.rag.retriever import (
     mentioned_terms,
     select_tables,
 )
-from app.schemas.agents import ChartSpec, InsightReport, SQLGeneration
+from app.schemas.agents import ChartSpec, InsightDraft, SQLGeneration
 from app.services import metadata
 from app.services.metadata import FallbackFullProvider, load_catalog
 from tests.test_graph import RESULT, FakeLLM, intent, run
@@ -44,7 +44,8 @@ def provider(store):
 def test_knowledge_graph_has_schema_nodes_and_edges():
     kg = build_knowledge_graph(CATALOG)
     labels = {n.label for n in kg.nodes}
-    assert labels == {"Table", "Column", "Term", "Value"}
+    assert labels == {"Table", "Column", "Term", "Value", "Example"}
+    assert ("example:0", "invoices") in {(e.src, e.dst) for e in kg.edges if e.type == "USES_TABLE"}
     joins = [e for e in kg.edges if e.type == "JOINS"]
     assert len(joins) == len(CATALOG.relationships)
     uses = {(e.src, e.dst) for e in kg.edges if e.type == "USES_COLUMN"}
@@ -152,7 +153,7 @@ def test_pipeline_uses_retrieved_context(provider):
         SQLGeneration: [SQLGeneration(reasoning="otd", sql="SELECT carrier, 1 AS on_time_pct FROM shipments "
                                                             "GROUP BY carrier")],
         ChartSpec: [ChartSpec(chart_type="bar", title="OTD", x_field="carrier", y_fields=["on_time_pct"])],
-        InsightReport: [InsightReport(summary="RapidRoute is the least reliable carrier.")],
+        InsightDraft: [InsightDraft(summary="RapidRoute is the least reliable carrier.")],
     })
     final, tracker = run(llm, lambda sql: RESULT, schema_provider=provider)
     assert final["status"] == "success"
@@ -161,3 +162,30 @@ def test_pipeline_uses_retrieved_context(provider):
     assert "TABLE shipments" in sql_prompt and "TABLE suppliers" not in sql_prompt
     step = next(s for s in tracker.steps if s.node == "load_schema_context")
     assert step.output["tables"] == ["shipments"]
+
+
+def test_similar_examples_are_added_with_embeddings():
+    """With an embedder, the closest solved question (from metadata/examples.yaml) is shown to the SQL agent."""
+
+    class BagOfWordsEmbedder:  # deterministic stand-in for a real embedding model
+        label = "test:bow"
+        vocab = sorted({w for e in CATALOG.examples for w in e.question.lower().split()})
+
+        def _vec(self, text):
+            words = text.lower().split()
+            return [1.0 if v in words else 0.0 for v in self.vocab] + [0.01]
+
+        def embed_documents(self, texts):
+            return [self._vec(t) for t in texts]
+
+        def embed_query(self, text):
+            return self._vec(text)
+
+    emb = BagOfWordsEmbedder()
+    s = InMemoryGraphStore()
+    build_graph(s, CATALOG, emb)
+    settings = SETTINGS.model_copy(update={"graph_rag_examples_k": 1, "graph_rag_example_min_score": 0.6})
+    ctx = GraphRAGSchemaProvider(s, CATALOG, settings, embedder=emb).get_context(
+        "Which carriers have the worst on-time delivery rate?")
+    assert "Similar questions answered correctly before" in ctx.text
+    assert ctx.details["examples"][0]["question"] == "Which carriers have the worst on-time delivery rate?"

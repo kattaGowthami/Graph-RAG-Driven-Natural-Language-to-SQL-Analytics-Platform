@@ -56,6 +56,9 @@ class Settings(BaseSettings):
     # Provider credentials / endpoints (placeholders: fill only the ones you use)
     ollama_base_url: str = "http://localhost:11434"
     llm_num_ctx: int = 8192  # Ollama context window
+    # Thinking ("reasoning") models such as qwen3 / qwen3.5 / deepseek-r1 write long hidden reasoning before
+    # answering: slow on a CPU. auto = switch it off for those model families; on/off = force.
+    ollama_think: Literal["auto", "on", "off"] = "auto"
     openai_api_key: SecretStr | None = None
     openai_base_url: str | None = None  # e.g. Azure/OpenAI proxy; empty = api.openai.com
     gemini_api_key: SecretStr | None = Field(default=None, validation_alias=AliasChoices("GEMINI_API_KEY",
@@ -94,6 +97,10 @@ class Settings(BaseSettings):
     graph_rag_table_threshold: float = Field(0.35, ge=0, le=1)  # keep tables scoring >= this share of the best
     graph_rag_columns_per_table: int = Field(3, ge=0, le=50)  # extra most-similar columns described per table
     graph_rag_fallback_full: bool = True  # if the graph is unreachable, fall back to the full schema
+    # Few-shot: show the SQL agent this many similar solved questions (metadata/examples.yaml) found in the graph.
+    # Needs embeddings. 0 = off.
+    graph_rag_examples_k: int = Field(2, ge=0, le=10)
+    graph_rag_example_min_score: float = Field(0.85, ge=0, le=1)  # Neo4j cosine score, 0..1 (1 = identical)
 
     @field_validator(
         "router_provider", "sql_provider", "chart_provider", "insight_provider", "openai_api_key", "openai_base_url",

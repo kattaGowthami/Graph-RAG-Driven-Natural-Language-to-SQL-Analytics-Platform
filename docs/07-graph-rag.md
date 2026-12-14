@@ -36,6 +36,7 @@ The metadata files (`backend/metadata/tables.yaml` and `glossary.yaml`) are turn
 | `Column` | column (84) | `invoices.status` | name, table, type, description, examples, is_pk, fk |
 | `Term` | glossary term (20) | `term:Revenue` | name, synonyms, definition, sql_hint, tables |
 | `Value` | example value of a text column (58) | `invoices.status=Overdue` | value, column |
+| `Example` | worked example: a question with its correct SQL (34) | `example:0` | question, sql |
 
 Every node also stores `search_text` (for keyword search), `embed_text` and `embedding` (a list of 768 numbers that
 captures the meaning of the text, for semantic search).
@@ -48,6 +49,10 @@ captures the meaning of the text, for semantic search).
 | `HAS_VALUE` | Column → typical values ("Overdue", "Electronics", "RapidRoute") |
 | `DEFINED_ON` | Term → tables it is computed from |
 | `USES_COLUMN` | Term → columns its SQL hint uses |
+| `USES_TABLE` | Example → tables its SQL uses |
+
+`Example` nodes have their own vector index and are kept out of the schema search, so a worked example never
+causes a table to be picked; it only shows the agent *how* a similar question was answered.
 
 The notebook [`notebooks/knowledge_graph.ipynb`](https://github.com/kattaGowthami/Graph-RAG-Driven-Natural-Language-to-SQL-Analytics-Platform/blob/main/notebooks/knowledge_graph.ipynb)
 builds the graph step by step with the actual Cypher (Neo4j's query language), shows every property, and runs
@@ -79,6 +84,39 @@ Graph RAG replaces only step ② of the pipeline (`load_schema_context`); the ag
 6. **Write the context.** Only the selected tables, the join keys between them and the relevant glossary terms.
 7. **Follow-ups.** For "now split it by region", the tables used by the previous answer get a boost, so it stays
    on the same data.
+8. **Worked examples (few-shot).** The closest `Example` nodes by meaning (at most `GRAPH_RAG_EXAMPLES_K`, only if
+   similarity ≥ `GRAPH_RAG_EXAMPLE_MIN_SCORE`) are added as "similar questions answered correctly before", with
+   their SQL. Small models copy patterns well, so one good example often fixes sort order, date filters or
+   percentage scales.
+
+### How many hops?
+
+There is no blind "expand N hops" step: in this graph, 2 hops from any column already reaches most of the schema.
+Each kind of hit follows a fixed, meaningful path instead:
+
+| Search hit | Path to its table | Hops |
+|---|---|---|
+| Table | itself | 0 |
+| Column | Column ← `HAS_COLUMN` ← Table | 1 |
+| Value ("Overdue") | Value ← `HAS_VALUE` ← Column ← `HAS_COLUMN` ← Table | 2 |
+| Term ("Revenue") | Term → `USES_COLUMN` → Column ← `HAS_COLUMN` ← Table, and Term → `DEFINED_ON` → Table | 2 / 1 |
+
+Join completion then uses shortest paths over `JOINS` (allowed up to 6 hops; the longest real path here is 3:
+products → invoice_lines → invoices → customers), and column selection is 1 hop (Table → `HAS_COLUMN`).
+
+### The learning loop
+
+Worked examples live in `backend/metadata/examples.yaml`. Answers users rate 👍 can be added to it:
+
+```bash
+cd backend
+uv run python scripts/add_feedback_examples.py          # review the candidates
+uv run python scripts/add_feedback_examples.py --write  # append them
+uv run python scripts/build_knowledge_graph.py          # put them in the graph
+```
+
+Held-out evaluation questions are never added, so the evaluation stays fair. The more the app is used and rated,
+the more examples it has to learn from, without retraining any model.
 
 Every step is recorded. In the UI, open **Agent trace** under an answer: the **Graph RAG retrieval** box shows the
 tables picked, the join bridges, the glossary terms and the tokens saved.
@@ -95,16 +133,24 @@ each setup retrieved. No LLM is involved, so it takes seconds.
 
 | Setup | All needed tables | Table precision | Needed columns described in full | Avg tokens | Saving |
 |---|---|---|---|---|---|
-| Full schema (baseline) | 100% | 0.22 | 100% | 2,670 | – |
-| Graph RAG, keyword only | 100% | 0.79 | 98% | 521 | 80% |
-| **Graph RAG, keyword + vector** | **100%** | **0.88** | **98%** | **537** | **80%** |
+| Full schema (baseline) | 100% | 0.22 | 100% | 2,694 | – |
+| Graph RAG, keyword only | 100% | 0.79 | 98% | 522 | 81% |
+| **Graph RAG, keyword + vector** | **100%** | **0.88** | **98%** | **641** | **76%** |
 
 *Tuning set: 34 questions. The rules in step 3 were developed by looking at misses on this set.*
 
 | Setup | All needed tables | Table precision | Needed columns described in full | Avg tokens | Saving |
 |---|---|---|---|---|---|
-| Full schema (baseline) | 100% | 0.21 | 100% | 2,670 | – |
-| Graph RAG, keyword + vector | 100% | 0.72 | 100% | 550 | 79% |
+| Full schema (baseline) | 100% | 0.21 | 100% | 2,694 | – |
+| Graph RAG, keyword + vector | 100% | 0.72 | 100% | 591 | 78% |
+
+The keyword + vector rows include up to 2 worked examples (about 100 tokens), which keyword-only search can't
+retrieve because examples are found by meaning.
+
+**A bug this evaluation caught:** shipments and products can be joined two equally short ways: through the invoice
+lines (the products actually shipped) or through a shared warehouse (products merely stocked there). The choice used
+to be left to Neo4j's ordering and flipped after a rebuild, dropping the held-out score to 93%. Ties are now broken
+by how close the bridge tables are in meaning to the question, which picks the invoice path.
 
 *Held-out set: 14 questions written afterwards and never used for tuning. This is the fairer number.*
 
@@ -163,6 +209,8 @@ out; Neo4j is what you'd use for a large shared catalogue).
 | `GRAPH_RAG_TABLE_THRESHOLD` | 0.35 | keep tables scoring at least this share of the best table |
 | `GRAPH_RAG_COLUMNS_PER_TABLE` | 3 | extra most-similar columns described per table |
 | `GRAPH_RAG_FALLBACK_FULL` | `true` | use the full schema if the graph is unavailable |
+| `GRAPH_RAG_EXAMPLES_K` | 2 | worked examples added to the prompt (0 turns them off) |
+| `GRAPH_RAG_EXAMPLE_MIN_SCORE` | 0.85 | minimum similarity for an example to be used |
 
 ### Improving retrieval
 
@@ -182,11 +230,14 @@ Add new questions to `eval/questions.yaml` (with their correct SQL) as you find 
 |---|---|
 | `backend/app/rag/knowledge_graph.py` | Metadata → nodes and edges (pure Python) |
 | `backend/app/rag/graph_store.py` | `Neo4jGraphStore` (Cypher, full-text + vector indexes, shortest paths) and `InMemoryGraphStore` (the same in Python) |
-| `backend/app/rag/retriever.py` | `GraphRAGSchemaProvider`: the 7 steps above |
+| `backend/app/rag/retriever.py` | `GraphRAGSchemaProvider`: the 8 steps above |
 | `backend/app/rag/factory.py` | Builds the store, embedder and provider from settings |
 | `backend/app/llm/embeddings.py` | Embedding clients (Ollama, OpenAI, Gemini), same factory pattern as the chat models |
 | `backend/scripts/build_knowledge_graph.py` | (Re)builds the graph in Neo4j |
 | `backend/scripts/eval_retrieval.py` | Retrieval evaluation |
+| `backend/scripts/eval_e2e.py` | End-to-end SQL accuracy with an LLM, full schema vs Graph RAG |
+| `backend/metadata/examples.yaml` | Worked examples (question + correct SQL) |
+| `backend/scripts/add_feedback_examples.py` | Turns 👍 answers into worked examples |
 | `backend/eval/questions.yaml`, `questions_holdout.yaml` | Evaluation questions with correct SQL |
 | `backend/eval/results/` | Latest evaluation reports |
 | `backend/tests/test_graph_rag.py` | Tests (in-memory graph, no Neo4j or LLM needed) |

@@ -129,7 +129,7 @@ class GraphRAGSchemaProvider:
             warnings.append("No graph matches for this question; using all tables.")
 
         # 4. join completion
-        tables, joins = connect_tables(chosen, table_scores, self.store)
+        tables, joins = connect_tables(chosen, table_scores, self.store, vector)
 
         # 5. column selection
         sims = self.store.column_similarities(tables, vector) if vector and s.graph_rag_columns_per_table else {}
@@ -139,7 +139,11 @@ class GraphRAGSchemaProvider:
         # 6. glossary + render
         terms = [h.key.removeprefix("term:") for h in seeds if h.label == "Term"][:MAX_TERMS]
         terms += [k.removeprefix("term:") for k in named_terms if k.removeprefix("term:") not in terms]
-        text = self.render(tables, columns, joins, terms)
+        examples = []
+        if vector and s.graph_rag_examples_k:
+            examples = [e for e in self.store.similar_examples(vector, s.graph_rag_examples_k)
+                        if e.score >= s.graph_rag_example_min_score]
+        text = self.render(tables, columns, joins, terms, examples)
 
         approx = len(text) // 4
         full = self._full_approx_tokens()
@@ -156,6 +160,7 @@ class GraphRAGSchemaProvider:
             "columns": {t: sorted(c) for t, c in columns.items()},
             "joins": joins,
             "terms": terms,
+            "examples": [{"question": e.question, "score": round(e.score, 3)} for e in examples],
             "top_seeds": [{"key": h.key, "type": h.label, "score": round(h.score, 3)} for h in seeds[:10]],
             "previous_tables": sorted(previous_tables),
             "approx_tokens": approx,
@@ -186,7 +191,8 @@ class GraphRAGSchemaProvider:
             out[tname] = keep
         return out
 
-    def render(self, tables: list[str], columns: dict[str, set[str]], joins: list[str], terms: list[str]) -> str:
+    def render(self, tables: list[str], columns: dict[str, set[str]], joins: list[str], terms: list[str],
+               examples: list | None = None) -> str:
         c = self.catalog
         metas = [self._tables[t] for t in tables]
         parts = [f"### Tables (PostgreSQL schema `{c.schema_name}`): {len(tables)} of {len(c.tables)} tables, "
@@ -196,6 +202,10 @@ class GraphRAGSchemaProvider:
         glossary = [g for g in c.glossary if g.term in terms]
         if glossary:
             parts.append(f"### Business glossary (relevant terms)\n{render_glossary(glossary)}")
+        if examples:
+            shown = "\n\n".join(f"Q: {e.question}\nSQL: {' '.join(e.sql.split())}" for e in examples)
+            parts.append("### Similar questions answered correctly before (follow their patterns; adapt, don't "
+                         f"copy blindly)\n{shown}")
         return "\n\n".join(parts)
 
     def _full_approx_tokens(self) -> int:
@@ -281,10 +291,13 @@ def mentioned_tables(question: str, tables: list[str]) -> set[str]:
     return {t for t in tables if f" {' '.join(_singular(p) for p in t.split('_'))} " in words}
 
 
-def connect_tables(chosen: list[str], scores: dict[str, float], store: GraphStore) -> tuple[list[str], list[str]]:
+def connect_tables(chosen: list[str], scores: dict[str, float], store: GraphStore,
+                   vector: list[float] | None = None) -> tuple[list[str], list[str]]:
     """Greedy Steiner tree: attach each chosen table to the tree by its shortest join path.
 
-    Among equally short paths, prefer the one whose bridge tables the question also points at.
+    Among equally short paths, prefer the one whose bridge tables the question also points at, then the one whose
+    bridge tables are closest in meaning to the question (e.g. shipments -> products through the invoice lines
+    rather than through a shared warehouse).
     """
     if len(chosen) <= 1:
         return list(chosen), []
@@ -303,7 +316,12 @@ def connect_tables(chosen: list[str], scores: dict[str, float], store: GraphStor
         if not options:  # not joinable: still include it, the SQL agent will see it standalone
             tree.append(table)
             continue
-        best = min(options, key=lambda p: (len(p.tables), -sum(scores.get(t, 0.0) for t in p.tables[1:-1])))
+        shortest = min(len(p.tables) for p in options)
+        options = [p for p in options if len(p.tables) == shortest]
+        bridges = {t for p in options for t in p.tables[1:-1]}
+        relevance = _table_relevance(store, sorted(bridges), vector) if len(options) > 1 and bridges else {}
+        best = min(options, key=lambda p: (-sum(scores.get(t, 0.0) for t in p.tables[1:-1]),
+                                           -sum(relevance.get(t, 0.0) for t in p.tables[1:-1])))
         for t in best.tables:
             if t not in tree:
                 tree.append(t)
@@ -311,6 +329,17 @@ def connect_tables(chosen: list[str], scores: dict[str, float], store: GraphStor
             if j not in joins:
                 joins.append(j)
     return tree, joins
+
+
+def _table_relevance(store: GraphStore, tables: list[str], vector: list[float] | None) -> dict[str, float]:
+    """How close each table is to the question: its best column's similarity (empty without embeddings)."""
+    if not vector:
+        return {}
+    best: dict[str, float] = {}
+    for key, sim in store.column_similarities(tables, vector).items():
+        table = key.split(".", 1)[0]
+        best[table] = max(best.get(table, -1.0), sim)
+    return best
 
 
 def tables_in_sql(sql: str, known: set[str]) -> set[str]:

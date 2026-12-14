@@ -85,7 +85,7 @@ terms:
     tables: [inventory, warehouses]
 
   - term: Overdue Invoice
-    synonyms: [past due, late payment, outstanding overdue]
+    synonyms: [overdue, past due, late payment, outstanding overdue]
     definition: An invoice not fully paid whose due date has passed.
     sql_hint: "invoices.status IN ('Overdue', 'Partially Paid') AND due_date < CURRENT_DATE"
     tables: [invoices]

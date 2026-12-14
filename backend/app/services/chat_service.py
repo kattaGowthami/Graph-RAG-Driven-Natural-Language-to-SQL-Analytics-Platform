@@ -123,7 +123,9 @@ def run_chat_turn(user_id: uuid.UUID, question: str, session_id: uuid.UUID | Non
             .order_by(QueryRun.started_at.desc())
             .limit(settings.history_turns)
         ).all()
-        history = [HistoryTurn(question=r.question, sql=r.final_sql, answer=r.answer_text) for r in reversed(previous)]
+        history = [HistoryTurn(question=r.question, sql=r.final_sql, answer=r.answer_text,
+                               rows=(r.result_preview or [])[:50], row_count=r.row_count, chart=r.chart_spec)
+                   for r in reversed(previous)]
 
         user_msg = Message(session_id=chat.id, role="user", content=question)
         run = QueryRun(user_id=user_id, session_id=chat.id, question=question, status="running",

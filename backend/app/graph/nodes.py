@@ -3,17 +3,28 @@
 from __future__ import annotations
 
 import json
-import statistics
 import time
 from typing import Any
 
 from langchain_core.runnables import RunnableConfig
 
+from app.datasources.sqlalchemy_source import infer_kind
 from app.graph import prompts
 from app.graph.state import AgentDeps, AgentState, SQLAttempt
 from app.llm.base import LLMError
-from app.schemas.agents import ChartSpec, InsightReport, IntentDecision, QueryResult, SQLGeneration
-from app.services.metadata import get_full_provider
+from app.schemas.agents import (
+    ChartSpec,
+    FollowUpAnswer,
+    InsightDraft,
+    InsightReport,
+    IntentDecision,
+    QueryResult,
+    SQLGeneration,
+)
+from app.services.assumptions import sql_assumptions
+from app.services.facts import compute_facts
+from app.services.metadata import get_full_provider, load_catalog
+from app.services.number_check import check_numbers, numbers_in_rows
 from app.services.sql_validator import validate_sql
 
 
@@ -51,7 +62,11 @@ def router(state: AgentState, config: RunnableConfig) -> dict[str, Any]:
 
 
 def route_after_router(state: AgentState) -> str:
-    return "load_schema_context" if state.intent == "data_question" else "finalize"
+    if state.intent == "about_previous_result" and any(t.rows for t in state.history):
+        return "explain_previous"
+    if state.intent in ("data_question", "about_previous_result"):  # nothing to explain yet: query the data
+        return "load_schema_context"
+    return "finalize"
 
 
 # --------------------------------------------------------------------------- schema context
@@ -184,6 +199,10 @@ def route_after_execute(state: AgentState, config: RunnableConfig) -> str | list
     return _retry_or_finalize(state, config)
 
 
+def route_after_execute_sql_only(state: AgentState, config: RunnableConfig) -> str:
+    return "finalize" if state.result is not None else _retry_or_finalize(state, config)
+
+
 # --------------------------------------------------------------------------- chart agent
 
 
@@ -264,56 +283,107 @@ def chart_agent(state: AgentState, config: RunnableConfig) -> dict[str, Any]:
 # --------------------------------------------------------------------------- insight agent
 
 
-def _column_stats(result: QueryResult) -> str:
-    lines = []
-    for name in _numeric_cols(result):
-        vals = [r[name] for r in result.rows if isinstance(r.get(name), int | float)]
-        if len(vals) >= 2:
-            lines.append(f"- {name}: min={min(vals):,.2f} max={max(vals):,.2f} "
-                         f"mean={statistics.fmean(vals):,.2f} sum={sum(vals):,.2f}")
-    return ("Numeric column stats:\n" + "\n".join(lines) + "\n") if lines else ""
-
-
 def insight_agent(state: AgentState, config: RunnableConfig) -> dict[str, Any]:
+    """Explain the result: facts computed in Python -> LLM writes a structured explanation -> every number in it is
+    checked against the data (one retry if some don't match) -> assumptions read from the SQL are attached."""
     d = _deps(config)
     result = state.result
     assert result is not None
     question = state.standalone_question or state.question
+    assumptions = sql_assumptions(state.validated_sql or "", load_catalog(), question)
     if result.row_count == 0:  # nothing to analyse: answer instantly instead of calling the model
         report = InsightReport(
             summary="The query ran successfully but returned no rows: no data matches this question.",
-            key_findings=[],
-            recommendations=[],
             follow_up_questions=["What date range does the data cover?",
                                  "Show the same question without filters"],
+            assumptions=assumptions,
         )
         d.tracker.record(node="insight_agent", agent="insight", model="rule:empty_result", status="ok",
                          latency_ms=0, input={"row_count": 0}, output=report)
         return {"insights": report}
+
+    facts = compute_facts(result)
     shown = min(result.row_count, 30)
     user = prompts.INSIGHT_USER.format(
         question=question,
         sql=state.validated_sql,
+        facts=facts.render(),
         row_count=result.row_count,
-        truncated=" (truncated)" if result.truncated else "",
+        truncated=", truncated" if result.truncated else "",
         columns=", ".join(c.name for c in result.columns),
-        stats=_column_stats(result),
         shown=shown,
         rows="\n".join(json.dumps(r, default=str) for r in result.rows[:shown]),
     )
+    allowed = numbers_in_rows(result.rows) + facts.numbers
+    context = f"{question}\n{state.validated_sql}"
+    draft, check, prompt = None, None, user
+    for attempt in (1, 2):
+        start = time.perf_counter()
+        try:
+            draft, usage = d.llm.invoke(agent="insight", schema=InsightDraft, system=prompts.INSIGHT_SYSTEM,
+                                        user=prompt)
+        except LLMError as e:
+            d.tracker.record(node="insight_agent", agent="insight", model=d.llm.describe("insight"), status="error",
+                             attempt=attempt, latency_ms=_ms(start), input={"user_prompt": prompt}, error=str(e))
+            break
+        check = check_numbers(_draft_text(draft), allowed, context)
+        d.tracker.record(node="insight_agent", agent="insight", status="ok", attempt=attempt, latency_ms=_ms(start),
+                         usage=usage, input={"user_prompt": prompt},
+                         output={**draft.model_dump(), "numbers_checked": check.checked,
+                                 "unverified_numbers": check.unverified})
+        if check.ok:
+            break
+        prompt = user + prompts.INSIGHT_RETRY.format(numbers=", ".join(check.unverified))
+
+    if draft is None:
+        report = InsightReport(
+            summary=f"The query returned {result.row_count} row(s). Automatic insights are unavailable right now.",
+            key_findings=facts.lines[1:4], assumptions=assumptions, facts=facts.lines)
+    else:
+        report = InsightReport(**draft.model_dump(), assumptions=assumptions, facts=facts.lines,
+                               numbers_checked=check.checked if check else 0,
+                               unverified_numbers=check.unverified if check else [])
+    return {"insights": report}
+
+
+def _draft_text(draft: InsightDraft) -> str:
+    return "\n".join([draft.summary, *draft.key_findings, *draft.recommendations])
+
+
+# --------------------------------------------------------------------------- questions about the previous answer
+
+
+def explain_previous(state: AgentState, config: RunnableConfig) -> dict[str, Any]:
+    """Answer "explain this chart / why is X low / what does this SQL do" from the previous result, no new query."""
+    d = _deps(config)
+    prev = next(t for t in reversed(state.history) if t.rows)
+    from app.schemas.agents import ColumnInfo  # local: only needed here
+
+    result = QueryResult(columns=[ColumnInfo(name=k, kind=infer_kind([r.get(k) for r in prev.rows]))
+                                  for k in prev.rows[0]],
+                         rows=prev.rows, row_count=prev.row_count or len(prev.rows))
+    facts = compute_facts(result)
+    shown = min(len(prev.rows), 30)
+    user = prompts.FOLLOW_UP_USER.format(
+        question=prev.question, sql=prev.sql, chart=json.dumps(prev.chart) if prev.chart else "none",
+        summary=prev.answer or "", facts=facts.render(), shown=shown, row_count=result.row_count,
+        rows="\n".join(json.dumps(r, default=str) for r in prev.rows[:shown]), new_question=state.question)
     start = time.perf_counter()
     try:
-        report, usage = d.llm.invoke(agent="insight", schema=InsightReport,
-                                     system=prompts.INSIGHT_SYSTEM, user=user)
-        d.tracker.record(node="insight_agent", agent="insight", status="ok", latency_ms=_ms(start), usage=usage,
-                         input={"user_prompt": user}, output=report)
+        ans, usage = d.llm.invoke(agent="insight", schema=FollowUpAnswer, system=prompts.FOLLOW_UP_SYSTEM, user=user)
     except LLMError as e:
-        report = InsightReport(
-            summary=f"The query returned {result.row_count} row(s). Automatic insights are unavailable right now."
-        )
-        d.tracker.record(node="insight_agent", agent="insight", model=d.llm.describe("insight"), status="error",
+        d.tracker.record(node="explain_previous", agent="insight", model=d.llm.describe("insight"), status="error",
                          latency_ms=_ms(start), input={"user_prompt": user}, error=str(e))
-    return {"insights": report}
+        return {"reply": f"I couldn't answer that right now: {e}"}
+    check = check_numbers(ans.answer, numbers_in_rows(prev.rows) + facts.numbers, f"{prev.question}\n{prev.sql}")
+    d.tracker.record(node="explain_previous", agent="insight", status="ok", latency_ms=_ms(start), usage=usage,
+                     input={"user_prompt": user},
+                     output={**ans.model_dump(), "numbers_checked": check.checked,
+                             "unverified_numbers": check.unverified})
+    reply = ans.answer
+    if check.unverified:
+        reply += f"\n\n(Note: I couldn't verify these numbers against the data: {', '.join(check.unverified)}.)"
+    return {"reply": reply}
 
 
 # --------------------------------------------------------------------------- finalize
@@ -321,7 +391,8 @@ def insight_agent(state: AgentState, config: RunnableConfig) -> dict[str, Any]:
 
 def finalize(state: AgentState, config: RunnableConfig) -> dict[str, Any]:
     d = _deps(config)
-    if state.intent and state.intent != "data_question":
+    explained = state.intent == "about_previous_result" and state.result is None and state.attempts == 0
+    if state.intent in ("small_talk", "out_of_scope") or explained:
         status = "answered"
         text = state.reply or "I can answer questions about the supply chain data."
     elif state.result is not None:
