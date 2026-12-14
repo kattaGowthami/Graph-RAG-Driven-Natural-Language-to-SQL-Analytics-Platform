@@ -16,7 +16,7 @@ A conversational analytics assistant for a supply chain dataset. A team of **Lan
 it, runs it read-only, repairs its own errors, then charts and explains the result. It works with **any LLM**
 (local Ollama models, OpenAI, Gemini, Claude, Groq, OpenRouter) and **any SQL database**, through pluggable client
 factories. Every question, agent call and piece of feedback is logged at user, process and model level.
-**Graph RAG** schema retrieval (Neo4j knowledge graph of tables, columns, glossary terms and values) sends the SQL agent only what each question needs: **~80% fewer schema tokens with every needed table retrieved** on 48 evaluation questions, including a held-out set ([details](docs/07-graph-rag.md)).
+**Graph RAG** schema retrieval (Neo4j knowledge graph of tables, columns, glossary terms and values) sends the SQL agent only what each question needs: **~75–80% fewer schema tokens with every needed table retrieved** on 48 evaluation questions, including a held-out set ([details](docs/07-graph-rag.md)).
 
 📖 **[Documentation website](https://kattagowthami.github.io/Graph-RAG-Driven-Natural-Language-to-SQL-Analytics-Platform/)**:
 business overview, architecture, a guide to every file, setup, and model configuration
@@ -68,11 +68,16 @@ flowchart LR
 
 ## Features
 
+The full list is on the [features page](docs/features.md).
+
+
 - **Natural language → SQL** for any SQL database, with a self-correcting retry loop: database errors are fed back to the model.
 - **Safe execution**: every query is parsed with `sqlglot`, only a single `SELECT` is allowed, only known tables can be
   used, and the query runs in a read-only transaction with a timeout and a row limit.
 - **Automatic charts** and **LLM insights** generated in parallel.
-- **Conversational**: follow-up questions use the earlier turns ("now break that down by region").
+- **Explanations you can trust**: facts are computed in Python, every number the model writes is checked against the data (one automatic retry, then flagged), and the assumptions behind each answer are read from the SQL and shown ([how](docs/08-explanations.md)).
+- **Graph RAG schema retrieval**: a Neo4j knowledge graph of tables, columns, glossary terms, values and worked examples picks only what each question needs: about 75–80% fewer schema tokens with every needed table found on 48 test questions ([how](docs/07-graph-rag.md)).
+- **Conversational**: follow-up questions use the earlier turns ("now break that down by region"), and questions *about* an answer ("why is RapidRoute so low?", "explain this chart") are answered from that result without re-querying.
 - **Chat history**: users can reopen earlier chats and keep asking questions; results, charts and insights are stored.
 - **Feedback**: thumbs up or down plus a comment on every answer.
 - **Three levels of observability**, all stored in Postgres:
@@ -286,8 +291,11 @@ real authentication is a later step.
 - [x] CI (GitHub Actions), documentation website, multi-provider LLMs, any-database clients, streaming results
 - [x] Graph RAG schema retrieval (Neo4j knowledge graph, hybrid keyword + vector search, join-path completion)
 - [x] Retrieval evaluation set (48 questions with gold SQL, tuning + held-out) and token report
-- [ ] End-to-end SQL accuracy comparison (full schema vs Graph RAG) with an LLM
-- [ ] Answer follow-up questions about a previous result (explain the chart/table) without re-querying
+- [x] End-to-end SQL accuracy script (full schema vs Graph RAG, any model)
+- [x] Answer questions about a previous result (explain the chart/table) without re-querying
+- [x] Verified explanations: facts engine, number check with retry, assumptions
+- [x] Few-shot worked examples from the knowledge graph, growing from 👍 feedback
+- [ ] End-to-end accuracy with a hosted model (Gemini / Groq free tier)
 - [ ] Human approval step before running SQL
 - [ ] Authentication
 

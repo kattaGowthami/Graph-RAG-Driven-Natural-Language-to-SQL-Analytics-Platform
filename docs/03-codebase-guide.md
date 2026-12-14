@@ -157,6 +157,9 @@ app/
 | `chat_service.py` | Runs one chat turn from start to finish: creates or opens the chat, saves the question, opens a `QueryRun`, loads the last 3 turns as memory, streams the graph and turns each step into SSE events (including partial results), then saves the answer, tokens, latency and result preview. Also converts database rows to API responses. |
 | `sql_validator.py` | The safety check for generated SQL, using sqlglot (see [How it works → Safety](02-how-it-works.md#safety-why-the-agent-cant-damage-the-database)). Works for any SQL dialect. |
 | `metadata.py` | Loads `metadata/tables.yaml` and `glossary.yaml` into Pydantic models (strict: an unquoted comma that splits a description is an error) and renders them as prompt text. `SchemaContextProvider` is the interface; `FullSchemaProvider` sends everything, `get_schema_provider()` picks full or Graph RAG from `SCHEMA_CONTEXT_MODE` and falls back to the full schema if the graph is unavailable. |
+| `facts.py` | The facts engine: highest, lowest, gaps, shares of total, trends and outliers, computed in Python before the insight agent runs ([Explanations](08-explanations.md)). |
+| `number_check.py` | Finds every number in an explanation and checks it against the data and facts (rounding and K/M/B allowed). |
+| `assumptions.py` | Reads the SQL with sqlglot and lists what the answer assumed: tables, filters, how each value was calculated, glossary definitions. |
 | `tracker.py` | `RunTracker`: writes one `agent_steps` row per step (thread-safe, because chart and insight run in parallel) and adds up tokens per run. Logging problems never break an answer. |
 
 ### `backend/metadata/`: business knowledge for the agents
@@ -165,6 +168,7 @@ app/
 |---|---|
 | `tables.yaml` | Each table and column described in business language, with example values and relationships (join keys). This is how the LLM knows what `promised_date` means. Better descriptions mean better SQL. |
 | `glossary.yaml` | Business terms → definitions + SQL hints (revenue, OTD, stockout, AR, DSO, …). Translates managers' words into SQL. |
+| `examples.yaml` | Worked examples: questions with their correct SQL. The most similar ones are shown to the SQL agent (Graph RAG mode). Grows from 👍 answers via `scripts/add_feedback_examples.py`. |
 
 They are also the source of the **Graph RAG knowledge graph**: rebuild it after editing them (`uv run python scripts/build_knowledge_graph.py`).
 
@@ -187,6 +191,8 @@ The embedding clients are in `app/llm/embeddings.py` (Ollama, OpenAI, Gemini).
 | `load_domain_data.py` | Runs `sql/domain_schema.sql` (drops and recreates the tables), bulk-loads the CSVs with `COPY`, and gives `sc_reader` read-only access. | `uv run python scripts/load_domain_data.py` |
 | `build_knowledge_graph.py` | (Re)builds the Graph RAG knowledge graph in Neo4j from `metadata/*.yaml`, with embeddings. Run after changing the metadata. | `uv run python scripts/build_knowledge_graph.py` |
 | `eval_retrieval.py` | Scores schema retrieval (full vs Graph RAG) on `eval/questions.yaml` or `--set holdout`: tables found, precision, columns, tokens. No LLM needed. | `uv run python scripts/eval_retrieval.py` |
+| `eval_e2e.py` | End-to-end SQL accuracy: runs each evaluation question through the real SQL agent with the full schema and with Graph RAG, compares the results with the correct answers. `--model` picks the Ollama model, `--rescore file.json` re-checks a saved run. | `uv run python scripts/eval_e2e.py --set holdout` |
+| `add_feedback_examples.py` | Turns 👍-rated answers into worked examples (review first, `--write` to save). | `uv run python scripts/add_feedback_examples.py` |
 | `init_app_db.py` | Creates schema `app` and its 6 tables in `analytics_app`. Safe to re-run (existing tables are kept). | `uv run python scripts/init_app_db.py` |
 
 ### `backend/sql/`

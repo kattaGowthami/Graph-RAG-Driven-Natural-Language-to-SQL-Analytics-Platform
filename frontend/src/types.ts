@@ -35,6 +35,12 @@ export interface InsightReport {
   key_findings: string[];
   recommendations: string[];
   follow_up_questions: string[];
+  /** What the answer assumed, read from the SQL (filters, definitions, limits). */
+  assumptions?: string[];
+  /** Numbers computed in Python from the result, given to the insight agent. */
+  facts?: string[];
+  numbers_checked?: number;
+  unverified_numbers?: string[];
 }
 
 export interface Feedback {

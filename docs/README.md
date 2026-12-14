@@ -8,7 +8,12 @@ Start here. Read the guides in order the first time; later, jump to the one you 
 | 2 | [How it works](02-how-it-works.md) | what happens between typing a question and seeing the chart: agents, streaming, safety, logging |
 | 3 | [Codebase guide](03-codebase-guide.md) | what every folder and file is for |
 | 4 | [Setup and commands](04-setup-and-commands.md) | how to install, run, test and troubleshoot: every command, plus what `uv`, `uv.lock` and the venv are |
-| 5 | [Configuration and models](05-configuration-and-models.md) | every `.env` setting, and exactly what to change to use Gemini, Claude, OpenAI, Groq or another database |
+| 5 | [Configuration and models](05-configuration-and-models.md) | every `.env` setting, which free local model to use, and exactly what to change to use Gemini, Claude, OpenAI, Groq or another database |
+| 6 | [Docker and deployment](06-deployment.md) | how to run it in containers and put it online for free |
+| 7 | [Graph RAG](07-graph-rag.md) | how the knowledge graph picks only the tables and columns each question needs, and the measured results |
+| 8 | [Explanations you can trust](08-explanations.md) | how every number in an answer is computed, checked and explained |
+
+New here? The [feature list](features.md) shows everything the platform does on one page.
 
 The short version of the project:
 

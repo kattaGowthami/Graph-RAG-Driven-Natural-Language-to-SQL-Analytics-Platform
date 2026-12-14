@@ -12,8 +12,11 @@ from pydantic import BaseModel, Field
 class IntentDecision(BaseModel):
     """Router agent output."""
 
-    intent: Literal["data_question", "small_talk", "out_of_scope"] = Field(
-        description="data_question: needs data from the supply chain database (also follow-ups to earlier questions). "
+    intent: Literal["data_question", "about_previous_result", "small_talk", "out_of_scope"] = Field(
+        description="data_question: needs data from the supply chain database (also follow-ups that change the "
+        "query, e.g. 'now by region', 'only 2025'). "
+        "about_previous_result: a question about the previous answer itself that needs no new data: explain the "
+        "chart, table, SQL or a number in it, why a value is high or low, what a column means. "
         "small_talk: greetings, thanks, questions about what you can do. "
         "out_of_scope: anything else (general knowledge, coding help, etc.)."
     )
@@ -55,15 +58,34 @@ class ChartSpec(BaseModel):
     reasoning: str = Field(default="", description="One sentence on why this chart fits.")
 
 
-class InsightReport(BaseModel):
-    """Insight agent output."""
+class InsightDraft(BaseModel):
+    """What the insight agent (LLM) writes."""
 
-    summary: str = Field(description="2-3 sentence direct answer to the user's question, citing key numbers.")
-    key_findings: list[str] = Field(default_factory=list, description="3-5 bullet findings: trends, outliers.")
-    recommendations: list[str] = Field(default_factory=list, description="0-3 actionable business suggestions.")
+    summary: str = Field(description="1-2 sentences that directly answer the question, with the key number(s).")
+    key_findings: list[str] = Field(
+        default_factory=list, description="2-4 short bullets, each one fact with its number: comparison, share, "
+        "trend or outlier.")
+    recommendations: list[str] = Field(
+        default_factory=list, description="1-2 bullets: why it matters for the business, or what to check next.")
     follow_up_questions: list[str] = Field(
         default_factory=list, description="3 natural follow-up questions the user could ask next."
     )
+
+
+class InsightReport(InsightDraft):
+    """The explanation shown to the user: the LLM's draft plus checks done in code."""
+
+    assumptions: list[str] = Field(default_factory=list, description="What the answer assumed, read from the SQL.")
+    facts: list[str] = Field(default_factory=list, description="Numbers computed in Python from the result.")
+    numbers_checked: int = 0  # numbers in the text compared with the data
+    unverified_numbers: list[str] = Field(default_factory=list)  # numbers that matched nothing in the data
+
+
+class FollowUpAnswer(BaseModel):
+    """Answer to a question about the previous result (no new query)."""
+
+    answer: str = Field(description="2-5 sentences answering the question from the previous result.")
+    follow_up_questions: list[str] = Field(default_factory=list, description="Up to 3 next questions.")
 
 
 # ---------- Non-LLM structures ----------

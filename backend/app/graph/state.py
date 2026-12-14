@@ -19,6 +19,9 @@ class HistoryTurn(BaseModel):
     question: str
     sql: str | None = None
     answer: str | None = None
+    rows: list[dict[str, Any]] = Field(default_factory=list)  # result preview, for questions about this answer
+    row_count: int | None = None
+    chart: dict[str, Any] | None = None
 
 
 class SQLAttempt(BaseModel):

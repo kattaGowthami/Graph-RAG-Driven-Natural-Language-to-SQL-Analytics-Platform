@@ -209,3 +209,12 @@ tbody tr:hover { background: #f7faff; }
 @media (max-width: 760px) {
   .sidebar { display: none; }
 }
+
+/* explanation quality: verification badge, assumptions */
+.prewrap { white-space: pre-wrap; }
+.verify { margin: 6px 0 0; }
+.verify.ok { color: var(--ok); }
+.verify.warn { color: #8a5a00; }
+.assumptions { margin-top: 10px; border-top: 1px solid var(--border); padding-top: 8px; }
+.assumptions summary { cursor: pointer; color: var(--text-2); }
+.assumptions ul { margin: 4px 0 8px; padding-left: 20px; }
