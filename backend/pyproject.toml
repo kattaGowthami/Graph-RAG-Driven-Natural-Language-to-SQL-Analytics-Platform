@@ -20,6 +20,7 @@ dependencies = [
     "langchain-openai>=1.8.9",
     "langchain-google-genai>=4.6.0",
     "langchain-anthropic>=1.9.1",
+    "neo4j>=5.26",
 ]
 
 [dependency-groups]

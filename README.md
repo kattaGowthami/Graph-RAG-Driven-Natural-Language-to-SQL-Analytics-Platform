@@ -16,7 +16,7 @@ A conversational analytics assistant for a supply chain dataset. A team of **Lan
 it, runs it read-only, repairs its own errors, then charts and explains the result. It works with **any LLM**
 (local Ollama models, OpenAI, Gemini, Claude, Groq, OpenRouter) and **any SQL database**, through pluggable client
 factories. Every question, agent call and piece of feedback is logged at user, process and model level.
-Phase 2 adds **Graph RAG** schema retrieval, measured against the full-schema baseline.
+**Graph RAG** schema retrieval (Neo4j knowledge graph of tables, columns, glossary terms and values) sends the SQL agent only what each question needs: **~80% fewer schema tokens with every needed table retrieved** on 48 evaluation questions, including a held-out set ([details](docs/07-graph-rag.md)).
 
 📖 **[Documentation website](https://kattagowthami.github.io/Graph-RAG-Driven-Natural-Language-to-SQL-Analytics-Platform/)**:
 business overview, architecture, a guide to every file, setup, and model configuration
@@ -94,7 +94,7 @@ flowchart LR
 | Databases | Domain data in any SQLAlchemy database through a client factory (PostgreSQL, MySQL, SQLite, SQL Server, generic); app data in PostgreSQL `analytics_app` |
 | SQL safety | sqlglot + read-only database role |
 | Frontend | React, Vite, TypeScript, Recharts |
-| Graph RAG (phase 2) | pgvector + NetworkX knowledge graph of tables, columns and glossary terms |
+| Graph RAG | Neo4j (Aura) knowledge graph of tables, columns, glossary terms and values; full-text + vector search (nomic-embed-text via Ollama, or OpenAI/Gemini embeddings); shortest-path join completion |
 
 ## Repository layout
 
@@ -284,8 +284,10 @@ real authentication is a later step.
 
 - [x] Phase 1: agents with the full schema and glossary in the prompt
 - [x] CI (GitHub Actions), documentation website, multi-provider LLMs, any-database clients, streaming results
-- [ ] Evaluation set (question → gold SQL) and a baseline accuracy/token report
-- [ ] Phase 2: Graph RAG schema retrieval (knowledge graph + pgvector), compared with the baseline
+- [x] Graph RAG schema retrieval (Neo4j knowledge graph, hybrid keyword + vector search, join-path completion)
+- [x] Retrieval evaluation set (48 questions with gold SQL, tuning + held-out) and token report
+- [ ] End-to-end SQL accuracy comparison (full schema vs Graph RAG) with an LLM
+- [ ] Answer follow-up questions about a previous result (explain the chart/table) without re-querying
 - [ ] Human approval step before running SQL
 - [ ] Authentication
 

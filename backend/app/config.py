@@ -78,10 +78,28 @@ class Settings(BaseSettings):
 
     metadata_dir: Path = BACKEND_DIR / "metadata"
 
+    # ------------------------------------------------------------------ Graph RAG (SCHEMA_CONTEXT_MODE=graph_rag)
+    # Where the metadata knowledge graph lives: neo4j (Aura / local Neo4j) or memory (in-process, for tests/demos)
+    graph_store: Literal["neo4j", "memory"] = "neo4j"
+    neo4j_uri: str | None = None  # e.g. neo4j+s://xxxx.databases.neo4j.io
+    neo4j_username: str = "neo4j"
+    neo4j_password: SecretStr | None = None
+    neo4j_database: str | None = None  # empty = the server's default database
+    # Embeddings for semantic search over the graph; "none" = keyword (full-text) search only
+    embedding_provider: Literal["none", "ollama", "openai", "gemini"] = "ollama"
+    embedding_model: str = "nomic-embed-text"
+    # Retrieval knobs
+    graph_rag_seed_k: int = Field(15, ge=1, le=100)  # nodes taken from each search (keyword, vector)
+    graph_rag_max_tables: int = Field(4, ge=1, le=20)  # tables picked from search hits (join bridges come on top)
+    graph_rag_table_threshold: float = Field(0.35, ge=0, le=1)  # keep tables scoring >= this share of the best
+    graph_rag_columns_per_table: int = Field(3, ge=0, le=50)  # extra most-similar columns described per table
+    graph_rag_fallback_full: bool = True  # if the graph is unreachable, fall back to the full schema
+
     @field_validator(
         "router_provider", "sql_provider", "chart_provider", "insight_provider", "openai_api_key", "openai_base_url",
         "gemini_api_key", "anthropic_api_key", "groq_api_key", "openrouter_api_key", "openai_compatible_base_url",
-        "openai_compatible_api_key", "domain_schema", "domain_dialect",
+        "openai_compatible_api_key", "domain_schema", "domain_dialect", "neo4j_uri", "neo4j_password",
+        "neo4j_database",
         mode="before",
     )
     @classmethod

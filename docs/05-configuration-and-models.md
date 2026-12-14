@@ -174,7 +174,7 @@ tools (psql, DBeaver) use the plain `postgresql://…` form.
 
 | Setting | Default | Meaning |
 |---|---|---|
-| `SCHEMA_CONTEXT_MODE` | `full` | `full` = whole schema in the prompt (phase 1); `graph_rag` = phase 2 (not built yet) |
+| `SCHEMA_CONTEXT_MODE` | `full` | `full` = whole schema in the prompt; `graph_rag` = only the retrieved tables/columns. Graph RAG settings (`NEO4J_*`, `EMBEDDING_*`, `GRAPH_RAG_*`): see [Graph RAG](07-graph-rag.md#settings) |
 | `MAX_SQL_ATTEMPTS` | `3` | how many times the SQL agent may fix its own query |
 | `QUERY_TIMEOUT_MS` | `15000` | maximum time a generated query may run |
 | `MAX_RESULT_ROWS` | `1000` | rows returned at most (the UI saves the first 500 with the chat) |
