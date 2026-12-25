@@ -19,7 +19,7 @@ from app.schemas.agents import (
     SQLGeneration,
 )
 from app.services.metadata import FullSchemaProvider
-from app.services.tracker import RunTracker
+from app.services.run_tracker import RunTracker
 
 
 class MemoryTracker(RunTracker):

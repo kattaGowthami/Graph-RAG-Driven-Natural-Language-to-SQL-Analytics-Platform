@@ -13,6 +13,7 @@ services:
       POSTGRES_PASSWORD: postgres
       SC_ADMIN_PASS: sc_admin_pass
       SC_READER_PASS: sc_reader_pass
+      SC_WRITER_PASS: sc_writer_pass
       APP_PASS: app_pass
     volumes:
       - pgdata:/var/lib/postgresql/data
@@ -33,6 +34,7 @@ services:
       APP_DATABASE_URL: postgresql+psycopg://app_user:app_pass@db:5432/analytics_app
       DOMAIN_ADMIN_URL: postgresql+psycopg://sc_admin:sc_admin_pass@db:5432/supply_chain
       DOMAIN_READONLY_URL: postgresql+psycopg://sc_reader:sc_reader_pass@db:5432/supply_chain
+      DOMAIN_WRITE_URL: postgresql+psycopg://sc_writer:sc_writer_pass@db:5432/supply_chain
       # Ollama running on your computer (start it with OLLAMA_HOST=0.0.0.0 so containers can reach it).
       OLLAMA_BASE_URL: http://host.docker.internal:11434
     extra_hosts:

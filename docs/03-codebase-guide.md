@@ -108,8 +108,14 @@ app/
 
 | File | What it does |
 |---|---|
-| `deps.py` | Shared request dependencies: a database session per request, and `get_current_user`, which reads the `X-User-Id` header. |
-| `routes.py` | All endpoints. **Users**: `POST /api/users/login`, `GET /api/users/me`. **Chats**: list, create, open (with messages and results), rename, soft-delete `/api/sessions…`. **Chat**: `POST /api/chat/stream` (SSE) and `POST /api/chat`. **Runs**: `GET /api/runs/{id}` (agent trace), `PUT/DELETE /api/runs/{id}/feedback`. **Analytics**: `/api/analytics/overview`, `/agents`, `/me`. **Health**: `/api/health` (database status, each agent's provider and model, setup problems). |
+| `dependencies.py` | Shared request dependencies: a database session per request, and `get_current_user`, which reads the signed login token. `get_admin` allows admins only. |
+| `routes/auth.py` | Sign up, log in, change password, and (admin) list users and set roles. |
+| `routes/changes.py` | Data change requests: list, open, edit, approve, reject, cancel ([guide 9](09-accounts-and-approvals.md)). |
+| `routes/sessions.py` | Chats: list, create, open (with messages and results), rename, soft-delete `/api/sessions…`. |
+| `routes/chat.py` | `POST /api/chat/stream` (Server-Sent Events) and `POST /api/chat`. |
+| `routes/runs.py` | `GET /api/runs/{id}` (agent trace) and `PUT/DELETE /api/runs/{id}/feedback`. |
+| `routes/analytics.py` | `/api/analytics/overview`, `/agents`, `/me`. |
+| `routes/health.py` | `/api/health`: database status, each agent's provider and model, setup problems. |
 
 #### `app/schemas/`: data shapes (Pydantic models)
 
@@ -141,6 +147,7 @@ app/
 |---|---|
 | `base.py` | `DataSourceClient`: the interface the graph uses: `dialect` (for sqlglot), `display_name` (for prompts), `schema`, `run_readonly_query(sql)`, `ping()`. |
 | `sqlalchemy_source.py` | `SQLAlchemyDataSource` (generic) plus subclasses that add each database's read-only guard and timeout: `PostgresDataSource`, `MySQLDataSource`, `SQLiteDataSource`, `SQLServerDataSource`, `GenericDataSource`. Also converts values (Decimal, dates) to JSON and guesses column types for charts. |
+| `change_writer.py` | The only code that can change business data: previews a change (always rolled back) and applies an approved one. |
 | `factory.py` | `create_datasource(url)`: picks the class from the URL (`postgresql://` → Postgres, `sqlite://` → SQLite, …). `get_datasource()` builds it from settings. |
 
 #### `app/db/`: the app database (users, chats, logs)
@@ -158,9 +165,12 @@ app/
 | `sql_validator.py` | The safety check for generated SQL, using sqlglot (see [How it works → Safety](02-how-it-works.md#safety-why-the-agent-cant-damage-the-database)). Works for any SQL dialect. |
 | `metadata.py` | Loads `metadata/tables.yaml` and `glossary.yaml` into Pydantic models (strict: an unquoted comma that splits a description is an error) and renders them as prompt text. `SchemaContextProvider` is the interface; `FullSchemaProvider` sends everything, `get_schema_provider()` picks full or Graph RAG from `SCHEMA_CONTEXT_MODE` and falls back to the full schema if the graph is unavailable. |
 | `facts.py` | The facts engine: highest, lowest, gaps, shares of total, trends and outliers, computed in Python before the insight agent runs ([Explanations](08-explanations.md)). |
-| `number_check.py` | Finds every number in an explanation and checks it against the data and facts (rounding and K/M/B allowed). |
+| `number_verification.py` | Finds every number in an explanation and checks it against the data and facts (rounding and K/M/B allowed). |
 | `assumptions.py` | Reads the SQL with sqlglot and lists what the answer assumed: tables, filters, how each value was calculated, glossary definitions. |
-| `tracker.py` | `RunTracker`: writes one `agent_steps` row per step (thread-safe, because chart and insight run in parallel) and adds up tokens per run. Logging problems never break an answer. |
+| `run_tracker.py` | `RunTracker`: writes one `agent_steps` row per step (thread-safe, because chart and insight run in parallel) and adds up tokens per run. Logging problems never break an answer. |
+| `auth.py` | Password hashing, signed login tokens, a limit on wrong passwords. |
+| `change_requests.py` | Life of a data change: save the proposal, edit, approve, reject, cancel, history. |
+| `reference_date.py` | Which day "this month" and other relative dates count from. |
 
 ### `backend/metadata/`: business knowledge for the agents
 
@@ -190,8 +200,8 @@ The embedding clients are in `app/llm/embeddings.py` (Ollama, OpenAI, Gemini).
 | `generate_data.py` | Creates the 8 synthetic CSVs in `data/` (fixed seed, with planted patterns). | `uv run python scripts/generate_data.py` |
 | `load_domain_data.py` | Runs `sql/domain_schema.sql` (drops and recreates the tables), bulk-loads the CSVs with `COPY`, and gives `sc_reader` read-only access. | `uv run python scripts/load_domain_data.py` |
 | `build_knowledge_graph.py` | (Re)builds the Graph RAG knowledge graph in Neo4j from `metadata/*.yaml`, with embeddings. Run after changing the metadata. | `uv run python scripts/build_knowledge_graph.py` |
-| `eval_retrieval.py` | Scores schema retrieval (full vs Graph RAG) on `eval/questions.yaml` or `--set holdout`: tables found, precision, columns, tokens. No LLM needed. | `uv run python scripts/eval_retrieval.py` |
-| `eval_e2e.py` | End-to-end SQL accuracy: runs each evaluation question through the real SQL agent with the full schema and with Graph RAG, compares the results with the correct answers. `--model` picks the Ollama model, `--rescore file.json` re-checks a saved run. | `uv run python scripts/eval_e2e.py --set holdout` |
+| `evaluate_retrieval.py` | Scores schema retrieval (full vs Graph RAG) on `eval/questions.yaml` or `--set holdout`: tables found, precision, columns, tokens. No LLM needed. | `uv run python scripts/evaluate_retrieval.py` |
+| `evaluate_sql_accuracy.py` | End-to-end SQL accuracy: runs each evaluation question through the real SQL agent with the full schema and with Graph RAG, compares the results with the correct answers. `--model` picks the Ollama model, `--rescore file.json` re-checks a saved run. | `uv run python scripts/evaluate_sql_accuracy.py --set holdout` |
 | `add_feedback_examples.py` | Turns 👍-rated answers into worked examples (review first, `--write` to save). | `uv run python scripts/add_feedback_examples.py` |
 | `init_app_db.py` | Creates schema `app` and its 6 tables in `analytics_app`. Safe to re-run (existing tables are kept). | `uv run python scripts/init_app_db.py` |
 
@@ -230,7 +240,10 @@ frontend/
     ├── types.ts          TypeScript types matching the backend's Pydantic models
     ├── styles.css        all styling
     └── components/
-        ├── Login.tsx         username login screen
+        ├── Login.tsx         login and sign-up screen
+        ├── ChangeCard.tsx    one data change: rows before/after, SQL, approve/edit/reject
+        ├── ChangesView.tsx   list of data change requests
+        ├── AccountView.tsx   change password; roles (admin)
         ├── Sidebar.tsx       chat history (grouped by date), new / rename / delete chat, health dots, log out
         ├── ChatView.tsx      one conversation: messages, example questions, live progress + streamed partial answer, input box
         ├── AssistantAnswer.tsx  one answer: summary, findings, Chart / Table / SQL tabs, recommendations, follow-up chips, feedback, trace link
@@ -242,4 +255,4 @@ frontend/
 ```
 
 The frontend is a **single-page app**: the browser loads one page, and React swaps views without reloading. The
-logged-in user is remembered in the browser's `localStorage` and sent to the backend as the `X-User-Id` header.
+login token is kept in the browser's `localStorage` and sent to the backend in the `Authorization` header.

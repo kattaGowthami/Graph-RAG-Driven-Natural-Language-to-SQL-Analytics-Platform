@@ -127,7 +127,7 @@ fails safely rather than being blocked.
 
 ## Results
 
-Measured with `scripts/eval_retrieval.py` on questions that each have a hand-written correct SQL query. The script
+Measured with `scripts/evaluate_retrieval.py` on questions that each have a hand-written correct SQL query. The script
 first runs every correct query on the database, then works out which tables and columns it needs, then checks what
 each setup retrieved. No LLM is involved, so it takes seconds.
 
@@ -162,7 +162,9 @@ by how close the bridge tables are in meaning to the question, which picks the i
 
 **Limits to keep in mind:** 48 questions on an 8-table schema is a small test. The real benefit of Graph RAG shows on
 much bigger schemas, where the full schema doesn't fit. This evaluation measures retrieval only; it does not prove the
-final SQL is more accurate. That needs an end-to-end run with the LLM on the same questions.
+final SQL is more accurate. The end-to-end test does that: with the small `qwen2.5:3b` model, the full schema got 7 of 14
+answers right and Graph RAG 6 of 14, so with this model Graph RAG saves tokens without a clear effect on accuracy
+([results](05-configuration-and-models.md)).
 
 ## How to use it
 
@@ -183,8 +185,8 @@ ollama pull nomic-embed-text
 uv run python scripts/build_knowledge_graph.py
 
 # 4. check retrieval quality (seconds, no LLM)
-uv run python scripts/eval_retrieval.py                 # tuning set
-uv run python scripts/eval_retrieval.py --set holdout   # held-out set
+uv run python scripts/evaluate_retrieval.py                 # tuning set
+uv run python scripts/evaluate_retrieval.py --set holdout   # held-out set
 
 # 5. restart the backend
 uv run uvicorn app.main:app --reload --port 8000
@@ -218,7 +220,7 @@ Most misses are **vocabulary gaps**, and the fix goes in the metadata, not the c
 "Which brands **sell** the most units?" missed `invoice_lines`, because nothing connected "sell" to
 `invoice_lines.quantity` ("Units sold"). Adding a `Units Sold` glossary term with synonyms `sell, sold, units` fixed it.
 
-1. Run `scripts/eval_retrieval.py` and read the **Misses** table.
+1. Run `scripts/evaluate_retrieval.py` and read the **Misses** table.
 2. Improve a description or add a glossary term/synonym in `backend/metadata/`.
 3. Rebuild the graph, rerun the evaluation, and check the held-out set didn't get worse.
 
@@ -234,8 +236,8 @@ Add new questions to `eval/questions.yaml` (with their correct SQL) as you find 
 | `backend/app/rag/factory.py` | Builds the store, embedder and provider from settings |
 | `backend/app/llm/embeddings.py` | Embedding clients (Ollama, OpenAI, Gemini), same factory pattern as the chat models |
 | `backend/scripts/build_knowledge_graph.py` | (Re)builds the graph in Neo4j |
-| `backend/scripts/eval_retrieval.py` | Retrieval evaluation |
-| `backend/scripts/eval_e2e.py` | End-to-end SQL accuracy with an LLM, full schema vs Graph RAG |
+| `backend/scripts/evaluate_retrieval.py` | Retrieval evaluation |
+| `backend/scripts/evaluate_sql_accuracy.py` | End-to-end SQL accuracy with an LLM, full schema vs Graph RAG |
 | `backend/metadata/examples.yaml` | Worked examples (question + correct SQL) |
 | `backend/scripts/add_feedback_examples.py` | Turns 👍 answers into worked examples |
 | `backend/eval/questions.yaml`, `questions_holdout.yaml` | Evaluation questions with correct SQL |

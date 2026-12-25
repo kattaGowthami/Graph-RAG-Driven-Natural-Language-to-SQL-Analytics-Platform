@@ -1,3 +1,4 @@
+from datetime import date
 from functools import lru_cache
 from pathlib import Path
 from typing import Literal
@@ -59,6 +60,7 @@ class Settings(BaseSettings):
     # Thinking ("reasoning") models such as qwen3 / qwen3.5 / deepseek-r1 write long hidden reasoning before
     # answering: slow on a CPU. auto = switch it off for those model families; on/off = force.
     ollama_think: Literal["auto", "on", "off"] = "auto"
+    ollama_max_tokens: int = Field(1200, ge=200)  # stops a local model that repeats itself forever
     openai_api_key: SecretStr | None = None
     openai_base_url: str | None = None  # e.g. Azure/OpenAI proxy; empty = api.openai.com
     gemini_api_key: SecretStr | None = Field(default=None, validation_alias=AliasChoices("GEMINI_API_KEY",
@@ -78,6 +80,23 @@ class Settings(BaseSettings):
     query_timeout_ms: int = 15_000
     max_result_rows: int = 1_000
     history_turns: int = 3
+
+    # "Today" for relative dates such as "last month": auto (latest date in the column below) | today | YYYY-MM-DD
+    data_as_of: str = "auto"
+    data_as_of_column: str = "invoices.invoice_date"
+
+    # ------------------------------------------------------------------ login
+    # Signs login tokens. Empty = a new random key at every start (everyone has to log in again after a restart).
+    auth_secret: SecretStr | None = None
+    auth_token_hours: int = Field(12, ge=1, le=24 * 30)
+    allow_signup: bool = True  # false: only an admin can create accounts (scripts/manage_users.py)
+
+    # ------------------------------------------------------------------ data changes (human approval)
+    # Connection with INSERT/UPDATE/DELETE rights, used only to preview and apply approved changes. PostgreSQL only.
+    # Empty = the app stays fully read-only.
+    domain_write_url: str | None = None
+    max_change_rows: int = Field(50, ge=1, le=500)  # a request touching more rows is refused
+    allow_self_approval: bool = False  # true: an admin may approve their own request (single-person demos)
 
     metadata_dir: Path = BACKEND_DIR / "metadata"
 
@@ -106,13 +125,21 @@ class Settings(BaseSettings):
         "router_provider", "sql_provider", "chart_provider", "insight_provider", "openai_api_key", "openai_base_url",
         "gemini_api_key", "anthropic_api_key", "groq_api_key", "openrouter_api_key", "openai_compatible_base_url",
         "openai_compatible_api_key", "domain_schema", "domain_dialect", "neo4j_uri", "neo4j_password",
-        "neo4j_database",
+        "neo4j_database", "auth_secret", "domain_write_url",
         mode="before",
     )
     @classmethod
     def _empty_is_none(cls, v: object) -> object:
         """`KEY=` in .env means "not set"."""
         return None if isinstance(v, str) and not v.strip() else v
+
+    @field_validator("data_as_of")
+    @classmethod
+    def _valid_as_of(cls, v: str) -> str:
+        v = v.strip().lower() or "auto"
+        if v not in ("auto", "today"):
+            date.fromisoformat(v)  # raises a clear error for anything else
+        return v
 
     def agent_provider(self, agent: AgentName) -> ProviderName:
         return getattr(self, f"{agent}_provider") or self.llm_provider

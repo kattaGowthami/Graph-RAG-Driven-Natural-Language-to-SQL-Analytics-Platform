@@ -1,6 +1,6 @@
 """Evaluate schema retrieval: does Graph RAG give the SQL agent the tables/columns it needs, with fewer tokens?
 
-Usage:  uv run python scripts/eval_retrieval.py [--set tuning|holdout] [--no-db] [--out eval/results]
+Usage:  uv run python scripts/evaluate_retrieval.py [--set tuning|holdout] [--no-db] [--out eval/results]
 
 For every question in eval/questions.yaml (tuning set) or eval/questions_holdout.yaml (held-out set):
   1. run the gold SQL on the database (proves it is valid; skip with --no-db),

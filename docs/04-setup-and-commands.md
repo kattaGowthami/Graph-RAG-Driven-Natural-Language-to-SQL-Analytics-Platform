@@ -142,7 +142,9 @@ pandas, SQLAlchemy and the project's own code (`app.config`), and reads the same
 | `uv run ruff check --fix app scripts tests` | lint and fix automatically |
 | `uv run python scripts/generate_data.py` | regenerate the CSVs (`--seed 7` gives different data) |
 | `uv run python scripts/load_domain_data.py` | reload the supply chain tables (**deletes and recreates** them) |
-| `uv run python scripts/init_app_db.py` | create any missing app tables |
+| `uv run python scripts/init_app_db.py` | create any missing app tables and columns (the backend also does this at every start) |
+| `uv run python scripts/manage_users.py list` | show accounts; also `create`, `role NAME admin`, `password NAME` |
+| `bash scripts/setup_data_changes.sh` (from the repo root) | turn on data changes with approval ([guide 9](09-accounts-and-approvals.md)) |
 | `uv run jupyter lab ../notebooks` | open the notebook in the browser |
 | `uv add <pkg>` / `uv remove <pkg>` | add / remove a dependency |
 
@@ -174,6 +176,7 @@ users and passwords.
 |---|---|---|---|
 | `supply_chain` | `sc_admin` | `sc_admin_pass` | owner; used by the loader script |
 | `supply_chain` | `sc_reader` | `sc_reader_pass` | read-only; used by the SQL agent |
+| `supply_chain` | `sc_writer` | random, in `backend/.env` | applies approved data changes; made by `scripts/setup_data_changes.sh` |
 | `analytics_app` | `app_user` | `app_pass` | the app's chats, logs, feedback |
 
 ### Ollama

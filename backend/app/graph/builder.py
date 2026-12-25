@@ -1,6 +1,6 @@
 """Builds the LangGraph agent graph.
 
-    START → router ─┬─ small talk / out of scope ─────────────────────────────┐
+    START → router ─┬─ small talk / out of scope / clarifying question ──────┐
                     ├─ about the previous answer → explain_previous ─────────┤
                     └─ data_question → load_schema_context → sql_agent         │
                                                                │               │
@@ -12,6 +12,10 @@
                                   chart_agent            insight_agent         │
                                        └───────────┬───────────┘               │
                                                 finalize ◄─────────────────────┘ → END
+
+    data_change (editors and admins only) → load_schema_context → change_agent ⇄ preview_change → finalize
+    The graph never applies a change: it only stores a proposal. A person approves it later
+    (app/services/change_requests.py).
 """
 
 from __future__ import annotations
@@ -33,6 +37,8 @@ NODE_LABELS = {
     "chart_agent": "Designing chart",
     "insight_agent": "Generating insights",
     "explain_previous": "Looking at the previous answer",
+    "change_agent": "Writing the change",
+    "preview_change": "Previewing the change (nothing is saved)",
     "finalize": "Finishing up",
 }
 
@@ -51,13 +57,17 @@ def build_graph(sql_only: bool = False) -> CompiledStateGraph:
     g.add_node("chart_agent", nodes.chart_agent)
     g.add_node("insight_agent", nodes.insight_agent)
     g.add_node("explain_previous", nodes.explain_previous)
+    g.add_node("change_agent", nodes.change_agent)
+    g.add_node("preview_change", nodes.preview_change)
     g.add_node("finalize", nodes.finalize)
 
     g.add_edge(START, "router")
     g.add_conditional_edges("router", nodes.route_after_router,
                             ["load_schema_context", "explain_previous", "finalize"])
     g.add_edge("explain_previous", "finalize")
-    g.add_edge("load_schema_context", "sql_agent")
+    g.add_conditional_edges("load_schema_context", nodes.route_after_schema, ["sql_agent", "change_agent"])
+    g.add_conditional_edges("change_agent", nodes.route_after_change_agent, ["preview_change", "finalize"])
+    g.add_conditional_edges("preview_change", nodes.route_after_preview, ["change_agent", "finalize"])
     g.add_conditional_edges("sql_agent", nodes.route_after_sql_agent, ["validate_sql", "finalize"])
     g.add_conditional_edges("validate_sql", nodes.route_after_validate, ["execute_sql", "sql_agent", "finalize"])
     g.add_conditional_edges(

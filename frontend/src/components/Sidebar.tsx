@@ -1,17 +1,20 @@
 import { useState } from "react";
 import type { Health, Session, User } from "../types";
 
+export type View = "chat" | "analytics" | "changes" | "account";
+
 interface Props {
   user: User;
   sessions: Session[];
   activeId: string | null;
-  view: "chat" | "analytics";
+  view: View;
+  pendingChanges: number;
   health: Health | null;
   onSelect: (id: string) => void;
   onNew: () => void;
   onRename: (id: string, title: string) => void;
   onDelete: (id: string) => void;
-  onShowAnalytics: () => void;
+  onShow: (view: View) => void;
   onLogout: () => void;
 }
 
@@ -106,9 +109,14 @@ export default function Sidebar(p: Props) {
       </nav>
 
       <div className="sidebar-footer">
-        <button className={`link ${p.view === "analytics" ? "active" : ""}`} onClick={p.onShowAnalytics}>
+        <button className={`link ${p.view === "analytics" ? "active" : ""}`} onClick={() => p.onShow("analytics")}>
           📊 Usage & agent analytics
         </button>
+        {p.user.role !== "viewer" && (
+          <button className={`link ${p.view === "changes" ? "active" : ""}`} onClick={() => p.onShow("changes")}>
+            ✅ Data changes{p.pendingChanges > 0 && <span className="count">{p.pendingChanges}</span>}
+          </button>
+        )}
         {p.health && (
           <div className="health small">
             <span title={`${p.health.domain_dialect} · app DB ${p.health.app_db ? "ok" : "down"}`}>
@@ -126,7 +134,10 @@ export default function Sidebar(p: Props) {
         )}
         <div className="user-row">
           <span className="avatar">{(p.user.display_name ?? p.user.username).slice(0, 1).toUpperCase()}</span>
-          <span className="grow">{p.user.display_name ?? p.user.username}</span>
+          <button className={`link grow ${p.view === "account" ? "active" : ""}`} onClick={() => p.onShow("account")}
+            title="Account settings">
+            {p.user.display_name ?? p.user.username} <span className="role">{p.user.role}</span>
+          </button>
           <button className="link" onClick={p.onLogout}>
             Log out
           </button>

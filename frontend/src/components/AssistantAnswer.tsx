@@ -1,5 +1,6 @@
 import { useState } from "react";
-import type { InsightReport, Message } from "../types";
+import type { InsightReport, Message, User } from "../types";
+import ChangeCard from "./ChangeCard";
 import ChartView from "./ChartView";
 import DataTable from "./DataTable";
 import FeedbackBar from "./FeedbackBar";
@@ -9,12 +10,13 @@ type Tab = "chart" | "table" | "sql";
 
 interface Props {
   message: Message;
+  user: User;
   onAsk: (q: string) => void;
   /** Answer still streaming: parts (table, chart, insights) appear as they arrive. */
   live?: boolean;
 }
 
-export default function AssistantAnswer({ message, onAsk, live = false }: Props) {
+export default function AssistantAnswer({ message, user, onAsk, live = false }: Props) {
   const r = message.result;
   const hasData = (r?.status === "success" || (live && r?.status === "running")) && (r?.columns.length ?? 0) > 0;
   const chartPending = live && hasData && !r?.chart;
@@ -26,7 +28,16 @@ export default function AssistantAnswer({ message, onAsk, live = false }: Props)
 
   if (!r) return <div className="card">{message.content}</div>;
 
-  if (r.status === "answered") {
+  if (r.status === "pending_change" && r.change) {
+    return (
+      <div>
+        {r.change.status === "pending" && <p className="prewrap">{message.content}</p>}
+        <ChangeCard change={r.change} user={user} />
+      </div>
+    );
+  }
+
+  if (r.status === "answered" || r.status === "clarification") {
     return (
       <div className="card">
         <p className="prewrap">{message.content}</p>

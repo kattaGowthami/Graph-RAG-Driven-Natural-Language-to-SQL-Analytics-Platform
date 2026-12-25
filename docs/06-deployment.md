@@ -163,6 +163,11 @@ In Google AI Studio, create an API key. Keep it private: it goes only into Rende
    ALTER ROLE sc_reader SET statement_timeout = '30s';
    GRANT CONNECT ON DATABASE supply_chain TO sc_reader;
    ```
+   Only if you want [data changes with approval](09-accounts-and-approvals.md), also create the role that applies them:
+   ```sql
+   CREATE ROLE sc_writer WITH LOGIN PASSWORD 'another-long-random-password';
+   GRANT CONNECT ON DATABASE supply_chain TO sc_writer;
+   ```
 4. Click **Connect** to see the connection string of the owner role. It looks like:
    `postgresql://neondb_owner:PASSWORD@ep-xxxx.ap-southeast-1.aws.neon.tech/neondb?sslmode=require`
 
@@ -180,9 +185,11 @@ In Google AI Studio, create an API key. Keep it private: it goes only into Rende
    export DOMAIN_ADMIN_URL='postgresql+psycopg://neondb_owner:...@.../supply_chain?sslmode=require'
    export DOMAIN_READONLY_URL='postgresql+psycopg://sc_reader:...@.../supply_chain?sslmode=require'
    export APP_DATABASE_URL='postgresql+psycopg://neondb_owner:...@.../analytics_app?sslmode=require'
+   # only with data changes: export DOMAIN_WRITE_URL='postgresql+psycopg://sc_writer:...@.../supply_chain?sslmode=require'
    uv run python scripts/load_domain_data.py
    uv run python scripts/init_app_db.py
-   unset DOMAIN_ADMIN_URL DOMAIN_READONLY_URL APP_DATABASE_URL   # back to your local databases
+   uv run python scripts/manage_users.py create YOUR_NAME --role admin    # your admin account
+   unset DOMAIN_ADMIN_URL DOMAIN_READONLY_URL DOMAIN_WRITE_URL APP_DATABASE_URL   # back to your local databases
    ```
 
 ### Step 3: backend on Render (Docker)
@@ -204,9 +211,24 @@ In Google AI Studio, create an API key. Keep it private: it goes only into Rende
    | `LLM_PROVIDER` | `gemini` |
    | `GEMINI_API_KEY` | your key |
    | `ROUTER_MODEL`, `SQL_MODEL`, `CHART_MODEL`, `INSIGHT_MODEL` | `gemini-2.5-flash` (or a newer model from [guide 5](05-configuration-and-models.md)) |
+   | `AUTH_SECRET` | a long random text: `python3 -c "import secrets; print(secrets.token_urlsafe(48))"` |
+   | `ALLOW_SIGNUP` | `false` if only people you add may use it |
+   | `DOMAIN_WRITE_URL` | optional: Neon URL for `supply_chain`, `sc_writer` role |
+   | `SCHEMA_CONTEXT_MODE` | `graph_rag` (without this the app sends the full schema and Graph RAG is off) |
+   | `NEO4J_URI`, `NEO4J_USERNAME`, `NEO4J_PASSWORD`, `NEO4J_DATABASE` | from your Neo4j Aura credentials |
+   | `EMBEDDING_PROVIDER`, `EMBEDDING_MODEL` | `gemini`, `gemini-embedding-001` (Ollama is not available on Render) |
    | `CORS_ORIGINS` | `["https://YOUR-FRONTEND.onrender.com"]` (fill in after step 4; only needed for the static-site option) |
 
 4. **Create Web Service**. When the log says the app started, open `https://YOUR-BACKEND.onrender.com/docs`.
+
+5. **Rebuild the graph with the same embedding model**, once, from your computer. Vectors from different models cannot be
+   compared, so a graph built with Ollama does not work with Gemini embeddings. Put `GEMINI_API_KEY` in `backend/.env`,
+   then:
+   ```bash
+   cd backend
+   EMBEDDING_PROVIDER=gemini EMBEDDING_MODEL=gemini-embedding-001 uv run python scripts/build_knowledge_graph.py
+   ```
+   Your laptop uses the same Aura graph, so set the same two values in your local `backend/.env`.
 
 ### Step 4: frontend on Render
 
@@ -236,7 +258,7 @@ Render redeploys automatically on every `git push` to `main`. Nothing else to do
 - **Render free web services sleep** after about 15 minutes without visitors. The first visit afterwards takes up to a minute while the backend wakes up. The static site (option A) does not sleep.
 - **Neon free tier** is far larger than this dataset (~80k rows).
 - **Gemini free tier** has per-minute and per-day request limits. Each question uses about 3–4 model calls.
-- **Anyone with the link can use the app**, and therefore your Gemini quota: login is username-only. Share the link only with people you trust until an access code is added (next step on the roadmap).
+- **Anyone with the link can create an account** and use up your Gemini quota. Set `ALLOW_SIGNUP=false` to add people yourself with `scripts/manage_users.py create`.
 
 ## Troubleshooting
 

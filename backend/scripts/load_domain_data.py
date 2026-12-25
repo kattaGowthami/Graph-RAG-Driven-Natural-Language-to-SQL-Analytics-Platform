@@ -53,6 +53,13 @@ def main() -> None:
             cur.execute(f"SELECT count(*) FROM {s.domain_schema}.{table}")
             print(f"  {table:<15} {cur.fetchone()[0]:>7,} rows")
 
+        if s.domain_write_url:  # role that applies approved data changes: rows only, no table changes
+            writer_role = make_url(s.domain_write_url).username
+            print(f"Granting row changes to {writer_role}")
+            cur.execute(f"GRANT USAGE ON SCHEMA {s.domain_schema} TO {writer_role}")
+            cur.execute(f"GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA {s.domain_schema} "
+                        f"TO {writer_role}")
+
         print(f"Granting read-only access to {reader_role}")
         cur.execute(f"GRANT USAGE ON SCHEMA {s.domain_schema} TO {reader_role}")
         cur.execute(f"GRANT SELECT ON ALL TABLES IN SCHEMA {s.domain_schema} TO {reader_role}")

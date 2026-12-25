@@ -1,5 +1,5 @@
 # Held-out questions: written after the retrieval rules were tuned on questions.yaml, and never used for tuning.
-# Use them to check that the retrieval generalises:  uv run python scripts/eval_retrieval.py --set holdout
+# Use them to check that the retrieval generalises:  uv run python scripts/evaluate_retrieval.py --set holdout
 questions:
   - id: h01
     question: Which suppliers have the longest lead times?

@@ -50,7 +50,7 @@ a typed Pydantic model, the UI always gets the same shape.
 
 ### ③ Number check: every number is verified
 
-After the model writes, `backend/app/services/number_check.py` reads every number in the text ("$24.9M", "68.8%",
+After the model writes, `backend/app/services/number_verification.py` reads every number in the text ("$24.9M", "68.8%",
 "1,234") and checks it against the query result and the computed facts, allowing normal rounding and K/M/B
 shorthand. Counts like "top 3" and years are ignored.
 
@@ -71,7 +71,7 @@ answer (`backend/app/services/assumptions.py`):
 > **This answer assumed:**
 > - Data from: customers, invoices.
 > - 'overdue_amount' = sum of total amount.
-> - Only rows where status is one of 'Overdue', 'Partially Paid'; due date is before CURRENT_DATE.
+> - Only rows where status is one of 'Overdue', 'Partially Paid'; due date is before CAST('2026-11-30' AS DATE).
 > - 'Overdue Invoice' means: An invoice not fully paid whose due date has passed.
 
 A finance user immediately sees "sum of *total* amount (including tax), not the amount still *owed*" and can ask
@@ -123,7 +123,7 @@ In order of impact:
 | File | Role |
 |---|---|
 | `backend/app/services/facts.py` | Facts engine |
-| `backend/app/services/number_check.py` | Number verification |
+| `backend/app/services/number_verification.py` | Number verification |
 | `backend/app/services/assumptions.py` | Assumptions from SQL + glossary |
 | `backend/app/graph/nodes.py` (`insight_agent`, `explain_previous`) | The agents, retry and wiring |
 | `backend/app/graph/prompts.py` (`INSIGHT_*`, `FOLLOW_UP_*`) | Their instructions |

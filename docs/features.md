@@ -21,7 +21,11 @@ Everything the platform does today, grouped by what it is for. Each item links t
 | **Number verification** | Every number in the explanation is checked against the data; one automatic retry; anything still unverified is flagged ⚠. Verified answers show ✓. |
 | **Assumptions shown** | "This answer assumed: only rows where status is Overdue; 'Revenue' means …", read from the SQL itself. |
 | **Glossary-aware** | 20 business terms (Revenue, OTIF, Stockout, Gross Margin, …) with exact definitions, so "revenue" means the same thing every time. |
-| **Safe by design** | Only a single `SELECT` is allowed (parsed with `sqlglot`), only known tables, a read-only database user, a timeout and a row limit. A bad query can never change data. |
+| **Safe by design** | Only a single `SELECT` is allowed (parsed with `sqlglot`), only known tables, a read-only database user, a timeout and a row limit. A question can never change data. |
+| **Data changes with human approval** | Editors can ask for a change in plain English. An admin sees the exact rows before and after, can edit the SQL, and approves it. Nothing is saved before that ([guide 9](09-accounts-and-approvals.md)). |
+| **Asks instead of guessing** | If a message is too vague, or a change has no value, the app asks one short question. |
+| **Login and roles** | Passwords (Argon2), signed tokens, and viewer / editor / admin roles. |
+| **Relative dates follow the data** | "Last month" counts from the latest day in the data, so answers do not go empty as time passes. |
 
 ## Conversations
 
@@ -87,7 +91,7 @@ For an interview, a demo or a potential customer:
       needed table found on 48 test questions, including 14 held out from tuning."
     - *Trust:* "The model never does arithmetic. Numbers are computed in Python, every number it writes is verified,
       and the assumptions are shown. If it gets a number wrong, you see a warning instead of a confident mistake."
-    - *Safety:* "Read-only user, SELECT-only validation, timeouts. It cannot change data."
+    - *Safety:* "Questions run as a read-only user, SELECT only, with timeouts. A data change needs a person: previewed, approved by a second user, and logged."
 4. **Proof (15 s).** Open the agent trace and the analytics page: every step, model, token and rating is logged, and
    the evaluation scripts measure accuracy, so improvements are numbers, not opinions.
 

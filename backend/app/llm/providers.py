@@ -35,8 +35,11 @@ class OllamaClient(LangChainClient):
             think = "off"
         if think in ("on", "off"):
             extra["reasoning"] = think == "on"
+        # Small models can get stuck repeating themselves. The timeout does not catch that (it only limits the wait for
+        # the next word), so cap the answer length. Thinking needs more room.
+        limit = s.llm_max_tokens if think == "on" else min(s.ollama_max_tokens, s.llm_max_tokens)
         return ChatOllama(model=model, base_url=s.ollama_base_url, temperature=s.llm_temperature,
-                          num_ctx=s.llm_num_ctx, client_kwargs={"timeout": s.llm_timeout_s}, **extra)
+                          num_ctx=s.llm_num_ctx, num_predict=limit, client_kwargs={"timeout": s.llm_timeout_s}, **extra)
 
     def describe_error(self, label: str, e: Exception) -> str:
         if isinstance(e, httpx.ConnectError) or "connect" in str(e).lower():

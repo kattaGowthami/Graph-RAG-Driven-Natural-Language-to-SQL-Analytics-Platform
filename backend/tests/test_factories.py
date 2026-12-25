@@ -158,3 +158,10 @@ def test_graph_end_to_end_on_sqlite(sqlite_db):
                                     {"carrier": "SwiftFreight", "on_time_pct": 100.0}]
     sql_system = llm.systems[1]
     assert "SQLite" in sql_system and "julianday" in sql_system and "unqualified table names" in sql_system
+
+
+def test_ollama_answers_have_a_length_limit():
+    from app.llm.providers import OllamaClient
+
+    model = OllamaClient(Settings(ollama_max_tokens=500, ollama_think="off")).build_chat_model("qwen2.5:3b")
+    assert model.num_predict == 500  # without it, a model that repeats itself never stops

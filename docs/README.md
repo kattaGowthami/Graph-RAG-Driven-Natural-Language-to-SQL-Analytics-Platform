@@ -12,6 +12,7 @@ Start here. Read the guides in order the first time; later, jump to the one you 
 | 6 | [Docker and deployment](06-deployment.md) | how to run it in containers and put it online for free |
 | 7 | [Graph RAG](07-graph-rag.md) | how the knowledge graph picks only the tables and columns each question needs, and the measured results |
 | 8 | [Explanations you can trust](08-explanations.md) | how every number in an answer is computed, checked and explained |
+| 9 | [Accounts and approvals](09-accounts-and-approvals.md) | login, roles, and how a person approves every data change before it is saved |
 
 New here? The [feature list](features.md) shows everything the platform does on one page.
 

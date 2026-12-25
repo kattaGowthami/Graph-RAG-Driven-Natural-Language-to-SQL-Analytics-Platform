@@ -50,7 +50,7 @@ RAM (two models at once ran WSL out of memory during testing).
 | `qwen3.5:4b` | 3.3 GB | all agents | newer generation; a "thinking" model, so keep `OLLAMA_THINK=auto` (thinking off) for speed |
 | `qwen3:4b`, `phi4-mini`, `gemma3:4b` | 2.5–3.4 GB | alternatives to try | same size class |
 
-Measured with `scripts/eval_e2e.py` on the 14 held-out questions (SQL agent only, CPU only):
+Measured with `scripts/evaluate_sql_accuracy.py` on the 14 held-out questions (SQL agent only, CPU only):
 
 | SQL model | Full schema | Graph RAG | SQL prompt tokens (full → Graph RAG) |
 |---|---|---|---|
@@ -61,7 +61,7 @@ Run it for any model yourself (each takes 15–40 minutes on a laptop CPU):
 ```bash
 cd backend
 ollama pull qwen2.5-coder:7b
-uv run python scripts/eval_e2e.py --set holdout --model qwen2.5-coder:7b
+uv run python scripts/evaluate_sql_accuracy.py --set holdout --model qwen2.5-coder:7b
 # report: eval/results/e2e_holdout_ollama_qwen2.5-coder_7b_latest.md
 ```
 
