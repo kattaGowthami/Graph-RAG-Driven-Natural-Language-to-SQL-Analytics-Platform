@@ -75,6 +75,7 @@ export default function ChangeCard({ change: initial, user, onChanged }: Props) 
 
   const pending = change.status === "pending";
   const reviewer = user.role === "admin";
+  const blocked = "approval_blocked" in change ? change.approval_blocked : null;
   const mine = change.requested_by === user.id;
 
   async function run(action: () => Promise<ChangeDetail>) {
@@ -151,7 +152,7 @@ export default function ChangeCard({ change: initial, user, onChanged }: Props) 
             <>
               <button
                 className="primary"
-                disabled={busy}
+                disabled={busy || blocked !== null}
                 onClick={() => run(() => api.approveChange(change.id, change.revision, note || null))}
               >
                 {busy ? "Working…" : "Approve and apply"}
@@ -182,6 +183,8 @@ export default function ChangeCard({ change: initial, user, onChanged }: Props) 
           )}
         </div>
       )}
+
+      {pending && reviewer && blocked && <p className="notice small">{blocked}</p>}
 
       {"events" in change && (
         <details className="small">

@@ -40,6 +40,7 @@ export interface Change {
 
 export interface ChangeDetail extends Change {
   original_sql: string;
+  approval_blocked: string | null;
   events: { actor: string; action: string; note: string | null; sql: string | null; created_at: string }[];
 }
 

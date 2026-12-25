@@ -9,9 +9,10 @@ person approves it before anything is saved.
 |---|---|---|---|---|
 | **viewer** (every new account) | yes | no | no | no |
 | **editor** | yes | yes | no | no |
-| **admin** | yes | yes | yes, but not their own | yes |
+| **admin** | yes | yes | yes, but not their own or ones they edited | yes |
 
-An admin cannot approve their own request, so every change involves two people. For a single-person demo, set
+Every change involves two people: an admin cannot approve their own request, or a request whose SQL they edited (another
+admin has to). So have at least two admins. For a single-person demo, set
 `ALLOW_SELF_APPROVAL=true`.
 
 ## Set it up
@@ -49,7 +50,7 @@ change agent writes one INSERT / UPDATE / DELETE
 preview: run it in a transaction, record the rows before and after, ROLL BACK
    ▼
 request waits  ──►  an admin sees the rows, the SQL and who asked
-                      ├─ Edit SQL  → same checks, new preview, still needs approval
+                      ├─ Edit SQL  → same checks, new preview, another admin approves
                       ├─ Reject    → closed, nothing changed
                       └─ Approve   → run again; committed only if the rows are still exactly as shown
 ```

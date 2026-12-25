@@ -18,6 +18,7 @@ if not all(os.environ.get(f"TEST_{name}") for name in URLS):
 
 from fastapi.testclient import TestClient
 from sqlalchemy import select, text
+from sqlalchemy.exc import OperationalError
 
 from app.config import get_settings
 from app.datasources import get_datasource
@@ -172,8 +173,13 @@ def test_edit_needs_a_fresh_approval(client):
     r = client.put(f"{url}/sql", headers=admin["h"], json={
         "sql": "UPDATE customers SET credit_limit = 222 WHERE customer_id = 2", "revision": 1}).json()
     assert r["revision"] == 2 and r["edited"] and r["after_rows"][0]["credit_limit"] == 222 and limit_of(2) != 222
-    assert client.post(f"{url}/approve", headers=admin["h"], json={"revision": 1}).status_code == 409
-    assert client.post(f"{url}/approve", headers=admin["h"], json={"revision": 2}).json()["status"] == "applied"
+    assert "You wrote the current SQL" in r["approval_blocked"]
+    assert client.post(f"{url}/approve", headers=admin["h"], json={"revision": 2}).status_code == 403
+    assert limit_of(2) != 222  # one admin alone cannot rewrite a request and apply it
+    second = person(client, "admin")
+    assert client.get(url, headers=second["h"]).json()["approval_blocked"] is None
+    assert client.post(f"{url}/approve", headers=second["h"], json={"revision": 1}).status_code == 409
+    assert client.post(f"{url}/approve", headers=second["h"], json={"revision": 2}).json()["status"] == "applied"
     assert limit_of(2) == 222
 
 
@@ -187,6 +193,18 @@ def test_data_changed_since_preview_is_not_overwritten(client):
     again = client.get(url, headers=admin["h"]).json()
     assert again["status"] == "pending" and again["revision"] == 2
     assert again["before_rows"][0]["credit_limit"] == 777
+
+
+def test_lost_connection_is_not_reported_as_failed(client, monkeypatch):
+    editor, admin = person(client, "editor"), person(client, "admin")
+    c = propose(client, editor, "UPDATE customers SET credit_limit = 555 WHERE customer_id = 4")
+
+    def lost(*_, **__):
+        raise OperationalError("COMMIT", {}, Exception("server closed the connection"), connection_invalidated=True)
+
+    monkeypatch.setattr(get_change_writer(), "apply", lost)
+    r = client.post(f"/api/changes/{c['id']}/approve", headers=admin["h"], json={"revision": 1}).json()
+    assert r["status"] == "applying" and "Check the rows" in r["error"]
 
 
 def test_reject_cancel_and_self_approval(client):
