@@ -38,6 +38,37 @@ INSIGHT_MODEL=qwen2.5:3b
 Every model must be downloaded first (`ollama pull <model>`). On 8 GB of RAM, use the same model for all four agents.
 With 16 GB or more, `SQL_MODEL=qwen2.5-coder:7b` writes better SQL.
 
+### Which free local model?
+
+No API key is needed for any of these; download with `ollama pull <name>`. Load only **one** at a time on 8 GB of
+RAM (two models at once ran WSL out of memory during testing).
+
+| Model | Download | Good for | Notes |
+|---|---|---|---|
+| `qwen2.5:3b` | 1.9 GB | everything on 8 GB, the current setup | fastest; SQL is right about half the time on hard questions |
+| `qwen2.5-coder:7b` | 4.7 GB | the SQL agent | trained on code, writes better SQL; about 2× slower on CPU |
+| `qwen3.5:4b` | 3.3 GB | all agents | newer generation; a "thinking" model, so keep `OLLAMA_THINK=auto` (thinking off) for speed |
+| `qwen3:4b`, `phi4-mini`, `gemma3:4b` | 2.5–3.4 GB | alternatives to try | same size class |
+
+Measured with `scripts/evaluate_sql_accuracy.py` on the 14 held-out questions (SQL agent only, CPU only):
+
+| SQL model | Full schema | Graph RAG | SQL prompt tokens (full → Graph RAG) |
+|---|---|---|---|
+| `qwen2.5:3b` | 7/14 | 6/14 | 2,815 → 894 |
+
+Run it for any model yourself (each takes 15–40 minutes on a laptop CPU):
+
+```bash
+cd backend
+ollama pull qwen2.5-coder:7b
+uv run python scripts/evaluate_sql_accuracy.py --set holdout --model qwen2.5-coder:7b
+# report: eval/results/e2e_holdout_ollama_qwen2.5-coder_7b_latest.md
+```
+
+With 14 questions, one question is 7 percentage points, so small differences are noise. The bigger step up is a
+hosted model: Gemini and Groq both have free tiers (a key is free to create) and write noticeably better SQL than any
+model that fits in 8 GB.
+
 ### Google Gemini
 Get a key at https://aistudio.google.com → **Get API key** (free tier available).
 ```ini
@@ -163,6 +194,7 @@ tools (psql, DBeaver) use the plain `postgresql://…` form.
 | `LLM_STRUCTURED_METHOD` | `auto` | see above |
 | `LLM_NUM_CTX` | `8192` | Ollama context window; lower it (e.g. 4096) to save memory |
 | `OLLAMA_BASE_URL` | `http://localhost:11434` | where Ollama runs |
+| `OLLAMA_THINK` | `auto` | thinking (reasoning) models: `auto` turns thinking off for qwen3/qwen3.5, deepseek-r1 and similar (much faster, SQL is just as good); `on` / `off` force it |
 | `OPENAI_API_KEY`, `OPENAI_BASE_URL` | | OpenAI |
 | `GEMINI_API_KEY` (or `GOOGLE_API_KEY`) | | Google Gemini |
 | `ANTHROPIC_API_KEY` | | Anthropic Claude |
@@ -174,7 +206,7 @@ tools (psql, DBeaver) use the plain `postgresql://…` form.
 
 | Setting | Default | Meaning |
 |---|---|---|
-| `SCHEMA_CONTEXT_MODE` | `full` | `full` = whole schema in the prompt (phase 1); `graph_rag` = phase 2 (not built yet) |
+| `SCHEMA_CONTEXT_MODE` | `full` | `full` = whole schema in the prompt; `graph_rag` = only the retrieved tables/columns. Graph RAG settings (`NEO4J_*`, `EMBEDDING_*`, `GRAPH_RAG_*`): see [Graph RAG](07-graph-rag.md#settings) |
 | `MAX_SQL_ATTEMPTS` | `3` | how many times the SQL agent may fix its own query |
 | `QUERY_TIMEOUT_MS` | `15000` | maximum time a generated query may run |
 | `MAX_RESULT_ROWS` | `1000` | rows returned at most (the UI saves the first 500 with the chat) |

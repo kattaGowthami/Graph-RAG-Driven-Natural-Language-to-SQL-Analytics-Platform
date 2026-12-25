@@ -4,7 +4,43 @@ export interface User {
   id: string;
   username: string;
   display_name: string | null;
+  role: Role;
   created_at: string;
+  last_seen_at: string | null;
+}
+
+export type Role = "viewer" | "editor" | "admin";
+
+export interface Auth {
+  token: string;
+  expires_at: string;
+  user: User;
+}
+
+export interface Change {
+  id: string;
+  request_text: string;
+  explanation: string | null;
+  operation: "insert" | "update" | "delete";
+  target_table: string;
+  columns: string[];
+  sql: string;
+  revision: number;
+  edited: boolean;
+  affected_rows: number;
+  before_rows: Record<string, unknown>[];
+  after_rows: Record<string, unknown>[];
+  status: "pending" | "applying" | "applied" | "rejected" | "cancelled" | "failed";
+  error: string | null;
+  requested_by: string;
+  requested_by_name: string;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface ChangeDetail extends Change {
+  original_sql: string;
+  events: { actor: string; action: string; note: string | null; sql: string | null; created_at: string }[];
 }
 
 export interface Session {
@@ -35,6 +71,12 @@ export interface InsightReport {
   key_findings: string[];
   recommendations: string[];
   follow_up_questions: string[];
+  /** What the answer assumed, read from the SQL (filters, definitions, limits). */
+  assumptions?: string[];
+  /** Numbers computed in Python from the result, given to the insight agent. */
+  facts?: string[];
+  numbers_checked?: number;
+  unverified_numbers?: string[];
 }
 
 export interface Feedback {
@@ -46,7 +88,7 @@ export interface Feedback {
 
 export interface RunResult {
   run_id: string;
-  status: "success" | "failed" | "answered" | "running";
+  status: "success" | "failed" | "answered" | "running" | "clarification" | "pending_change";
   intent: string | null;
   sql: string | null;
   columns: ColumnInfo[];
@@ -58,6 +100,7 @@ export interface RunResult {
   latency_ms: number | null;
   sql_attempts: number;
   feedback: Feedback | null;
+  change?: Change | null;
 }
 
 export interface Message {
@@ -163,4 +206,6 @@ export interface Health {
   agents: AgentModel[];
   models_missing: string[];
   schema_context_mode: string;
+  data_as_of: string | null;
+  changes_enabled: boolean;
 }

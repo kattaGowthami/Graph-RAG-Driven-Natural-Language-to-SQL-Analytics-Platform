@@ -1,22 +1,27 @@
 """Business metadata (tables.yaml, glossary.yaml) and schema-context providers.
 
-Phase 1 uses `FullSchemaProvider`: the whole schema + glossary goes into the SQL prompt.
-Phase 2 adds a Graph RAG provider implementing the same `SchemaContextProvider` protocol.
+- `FullSchemaProvider` (SCHEMA_CONTEXT_MODE=full): the whole schema + glossary goes into the SQL prompt (baseline).
+- `GraphRAGSchemaProvider` (SCHEMA_CONTEXT_MODE=graph_rag, in app/rag): only the tables/columns retrieved from the
+  metadata knowledge graph for each question. Both implement the `SchemaContextProvider` protocol.
 """
 
 from __future__ import annotations
 
+import logging
 from functools import lru_cache
 from pathlib import Path
-from typing import Protocol
+from typing import Any, Protocol
 
 import yaml
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, ConfigDict, Field
 
 from app.config import get_settings
 
 
 class ColumnMeta(BaseModel):
+    # Unknown keys usually mean an unquoted comma in tables.yaml split a description: fail loudly.
+    model_config = ConfigDict(extra="forbid")
+
     name: str
     type: str
     description: str = ""
@@ -43,11 +48,19 @@ class GlossaryTerm(BaseModel):
     tables: list[str] = Field(default_factory=list)
 
 
+class SQLExample(BaseModel):
+    """A question with a known-correct SQL query (metadata/examples.yaml)."""
+
+    question: str
+    sql: str
+
+
 class Catalog(BaseModel):
     schema_name: str
     tables: list[TableMeta]
     relationships: list[Relationship]
     glossary: list[GlossaryTerm]
+    examples: list[SQLExample] = Field(default_factory=list)
 
     @property
     def table_names(self) -> set[str]:
@@ -57,7 +70,9 @@ class Catalog(BaseModel):
 class SchemaContext(BaseModel):
     mode: str
     text: str
-    tables: list[str]
+    tables: list[str]  # tables described in the context
+    allowed_tables: list[str] = Field(default_factory=list)  # tables the SQL validator accepts (default: `tables`)
+    details: dict[str, Any] = Field(default_factory=dict)  # retrieval trace (scores, columns, joins, tokens, ...)
 
 
 @lru_cache
@@ -70,15 +85,28 @@ def load_catalog(metadata_dir: Path | None = None) -> Catalog:
         tables=[TableMeta.model_validate(t) for t in tables_doc["tables"]],
         relationships=[Relationship.model_validate(r) for r in tables_doc.get("relationships", [])],
         glossary=[GlossaryTerm.model_validate(g) for g in glossary_doc.get("terms", [])],
+        examples=[SQLExample.model_validate(e) for e in _examples_doc(d).get("examples", [])],
     )
 
 
-def render_tables(catalog: Catalog, tables: list[TableMeta]) -> str:
+def _examples_doc(d: Path) -> dict:
+    path = d / "examples.yaml"
+    return yaml.safe_load(path.read_text(encoding="utf-8")) or {} if path.exists() else {}
+
+
+def render_tables(catalog: Catalog, tables: list[TableMeta],
+                  selected_columns: dict[str, set[str]] | None = None) -> str:
+    """Describe tables for the SQL prompt. With `selected_columns`, only those columns are described in full and
+    the rest of each table's columns are listed by name and type."""
     fks = {r.from_: r.to for r in catalog.relationships}
     out: list[str] = []
     for t in tables:
         out.append(f"TABLE {t.name} -- {t.description.strip()}")
+        keep = selected_columns.get(t.name) if selected_columns is not None else None
+        others = [c for c in t.columns if keep is not None and c.name not in keep]
         for c in t.columns:
+            if keep is not None and c.name not in keep:
+                continue
             tags = []
             if c.name == t.primary_key:
                 tags.append("PK")
@@ -87,6 +115,8 @@ def render_tables(catalog: Catalog, tables: list[TableMeta]) -> str:
             tag = f" [{', '.join(tags)}]" if tags else ""
             ex = f" e.g. {', '.join(map(str, c.examples))}" if c.examples else ""
             out.append(f"  {c.name} {c.type}{tag}: {c.description}{ex}")
+        if others:
+            out.append(f"  other columns: {', '.join(f'{c.name} ({c.type})' for c in others)}")
         out.append("")
     return "\n".join(out).rstrip()
 
@@ -111,7 +141,7 @@ def render_relationships(catalog: Catalog, tables: set[str] | None = None) -> st
 class SchemaContextProvider(Protocol):
     mode: str
 
-    def get_context(self, question: str) -> SchemaContext: ...
+    def get_context(self, question: str, previous_sql: str | None = None) -> SchemaContext: ...
 
 
 class FullSchemaProvider:
@@ -131,13 +161,43 @@ class FullSchemaProvider:
             f"### Business glossary\n{render_glossary(c.glossary)}"
         )
 
-    def get_context(self, question: str) -> SchemaContext:
-        return SchemaContext(mode=self.mode, text=self._text, tables=sorted(self.catalog.table_names))
+    def get_context(self, question: str, previous_sql: str | None = None) -> SchemaContext:
+        tables = sorted(self.catalog.table_names)
+        return SchemaContext(mode=self.mode, text=self._text, tables=tables, allowed_tables=tables,
+                             details={"approx_tokens": len(self._text) // 4})
+
+
+@lru_cache
+def get_full_provider() -> FullSchemaProvider:
+    return FullSchemaProvider()
 
 
 @lru_cache
 def get_schema_provider() -> SchemaContextProvider:
-    mode = get_settings().schema_context_mode
-    if mode == "graph_rag":
-        raise NotImplementedError("Graph RAG schema retrieval is phase 2. Set SCHEMA_CONTEXT_MODE=full for now.")
-    return FullSchemaProvider()
+    """SCHEMA_CONTEXT_MODE picks the provider. Graph RAG falls back to the full schema if the graph is unavailable
+    (unless GRAPH_RAG_FALLBACK_FULL=false)."""
+    settings = get_settings()
+    if settings.schema_context_mode == "graph_rag":
+        from app.rag.factory import create_graph_rag_provider
+
+        try:
+            return create_graph_rag_provider(settings)
+        except Exception as e:  # noqa: BLE001 - any connection/config problem
+            if not settings.graph_rag_fallback_full:
+                raise
+            logging.getLogger(__name__).warning("Graph RAG unavailable, using the full schema: %s", e)
+            return FallbackFullProvider(reason=str(e))
+    return get_full_provider()
+
+
+class FallbackFullProvider(FullSchemaProvider):
+    """Full schema, used because Graph RAG could not start. The reason shows up in every run trace."""
+
+    def __init__(self, reason: str) -> None:
+        super().__init__()
+        self.reason = reason
+
+    def get_context(self, question: str, previous_sql: str | None = None) -> SchemaContext:
+        ctx = super().get_context(question, previous_sql)
+        ctx.details["fallback_reason"] = f"Graph RAG unavailable: {self.reason}"
+        return ctx

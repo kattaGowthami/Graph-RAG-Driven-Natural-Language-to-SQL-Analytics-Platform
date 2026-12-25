@@ -27,6 +27,12 @@ def to_json_value(value: Any) -> Any:
     return value
 
 
+def escape_binds(sql: str) -> str:
+    """Generated SQL has no bind parameters, so a colon is just a colon: without this, a literal such as 'a :b' is
+    read by SQLAlchemy as a missing parameter named b."""
+    return sql.replace(":", "\\:")
+
+
 def infer_kind(values: list[Any]) -> str:
     sample = next((v for v in values if v is not None), None)
     if isinstance(sample, bool):
@@ -65,7 +71,7 @@ class SQLAlchemyDataSource(DataSourceClient):
     def run_readonly_query(self, sql: str) -> QueryResult:
         with self.engine.connect() as conn:
             self.prepare(conn)
-            result = conn.execute(text(sql))
+            result = conn.execute(text(escape_binds(sql)))
             keys = list(result.keys())
             raw_rows = result.fetchmany(self.max_rows + 1)
             conn.rollback()  # never commit anything

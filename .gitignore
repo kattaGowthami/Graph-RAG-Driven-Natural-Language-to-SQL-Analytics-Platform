@@ -25,3 +25,6 @@ frontend/dist/
 
 # MkDocs build output
 site/
+
+# Timestamped evaluation runs (the *_latest.md reports are kept)
+backend/eval/results/*.json

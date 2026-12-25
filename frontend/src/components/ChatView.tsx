@@ -1,9 +1,11 @@
 import { useEffect, useRef, useState } from "react";
 import { api, streamChat } from "../api";
-import type { Message, RunResult } from "../types";
+import type { Health, Message, RunResult, User } from "../types";
 import AssistantAnswer from "./AssistantAnswer";
 
 interface Props {
+  user: User;
+  health: Health | null;
   sessionId: string | null;
   onSessionCreated: (id: string) => void;
   onTurnFinished: () => void;
@@ -25,7 +27,7 @@ const EXAMPLES = [
   "Gross margin by product category",
 ];
 
-export default function ChatView({ sessionId, onSessionCreated, onTurnFinished }: Props) {
+export default function ChatView({ user, health, sessionId, onSessionCreated, onTurnFinished }: Props) {
   const [messages, setMessages] = useState<Message[]>([]);
   const [input, setInput] = useState("");
   const [busy, setBusy] = useState(false);
@@ -42,7 +44,7 @@ export default function ChatView({ sessionId, onSessionCreated, onTurnFinished }
     api
       .getSession(sessionId)
       .then((s) => setMessages(s.messages))
-      .catch((e) => setError(String(e)))
+      .catch((e) => setError((e as Error).message))
       .finally(() => setLoading(false));
   }, [sessionId]);
 
@@ -100,7 +102,7 @@ export default function ChatView({ sessionId, onSessionCreated, onTurnFinished }
         }
       });
     } catch (err) {
-      setError(String(err));
+      setError((err as Error).message);
     } finally {
       setBusy(false);
       setProgress([]);
@@ -121,6 +123,17 @@ export default function ChatView({ sessionId, onSessionCreated, onTurnFinished }
             <p className="muted">
               Suppliers, products, warehouses, customers, inventory, invoices and shipments · Jan 2024 – Nov 2026
             </p>
+            {health?.data_as_of && (
+              <p className="muted small">
+                “This month” and other relative dates count from {health.data_as_of}, the latest day in the data.
+              </p>
+            )}
+            {health?.changes_enabled && user.role !== "viewer" && (
+              <p className="muted small">
+                You can also ask for a data change, such as “Set the credit limit of customer 5 to 60000”. An admin
+                approves it first.
+              </p>
+            )}
             <div className="examples">
               {EXAMPLES.map((ex) => (
                 <button key={ex} onClick={() => ask(ex)}>
@@ -139,7 +152,7 @@ export default function ChatView({ sessionId, onSessionCreated, onTurnFinished }
             </div>
           ) : (
             <div key={m.id} className="msg assistant">
-              <AssistantAnswer message={m} onAsk={ask} />
+              <AssistantAnswer message={m} user={user} onAsk={ask} />
             </div>
           ),
         )}
@@ -149,6 +162,7 @@ export default function ChatView({ sessionId, onSessionCreated, onTurnFinished }
             {live && live.columns.length > 0 && (
               <AssistantAnswer
                 live
+                user={user}
                 message={{ id: "live", role: "assistant", content: "", created_at: "", result: live }}
                 onAsk={ask}
               />

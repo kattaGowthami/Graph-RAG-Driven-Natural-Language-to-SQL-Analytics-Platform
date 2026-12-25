@@ -1,5 +1,6 @@
 import { useState } from "react";
-import type { Message } from "../types";
+import type { InsightReport, Message, User } from "../types";
+import ChangeCard from "./ChangeCard";
 import ChartView from "./ChartView";
 import DataTable from "./DataTable";
 import FeedbackBar from "./FeedbackBar";
@@ -9,12 +10,13 @@ type Tab = "chart" | "table" | "sql";
 
 interface Props {
   message: Message;
+  user: User;
   onAsk: (q: string) => void;
   /** Answer still streaming: parts (table, chart, insights) appear as they arrive. */
   live?: boolean;
 }
 
-export default function AssistantAnswer({ message, onAsk, live = false }: Props) {
+export default function AssistantAnswer({ message, user, onAsk, live = false }: Props) {
   const r = message.result;
   const hasData = (r?.status === "success" || (live && r?.status === "running")) && (r?.columns.length ?? 0) > 0;
   const chartPending = live && hasData && !r?.chart;
@@ -26,10 +28,19 @@ export default function AssistantAnswer({ message, onAsk, live = false }: Props)
 
   if (!r) return <div className="card">{message.content}</div>;
 
-  if (r.status === "answered") {
+  if (r.status === "pending_change" && r.change) {
+    return (
+      <div>
+        {r.change.status === "pending" && <p className="prewrap">{message.content}</p>}
+        <ChangeCard change={r.change} user={user} />
+      </div>
+    );
+  }
+
+  if (r.status === "answered" || r.status === "clarification") {
     return (
       <div className="card">
-        <p>{message.content}</p>
+        <p className="prewrap">{message.content}</p>
       </div>
     );
   }
@@ -52,6 +63,7 @@ export default function AssistantAnswer({ message, onAsk, live = false }: Props)
               ))}
             </ul>
           )}
+          {r.insights && <VerifiedBadge insights={r.insights} />}
         </>
       )}
 
@@ -89,7 +101,7 @@ export default function AssistantAnswer({ message, onAsk, live = false }: Props)
 
       {r.insights && r.insights.recommendations.length > 0 && (
         <div className="recs">
-          <strong>Recommendations</strong>
+          <strong>Why it matters · what to check next</strong>
           <ul>
             {r.insights.recommendations.map((x, i) => (
               <li key={i}>{x}</li>
@@ -97,6 +109,32 @@ export default function AssistantAnswer({ message, onAsk, live = false }: Props)
           </ul>
         </div>
       )}
+
+      {r.insights && (r.insights.assumptions?.length || r.insights.facts?.length) ? (
+        <details className="assumptions small">
+          <summary>Assumptions and how the numbers were calculated</summary>
+          {!!r.insights.assumptions?.length && (
+            <>
+              <div className="muted">This answer assumed:</div>
+              <ul>
+                {r.insights.assumptions.map((a, i) => (
+                  <li key={i}>{a}</li>
+                ))}
+              </ul>
+            </>
+          )}
+          {!!r.insights.facts?.length && (
+            <>
+              <div className="muted">Facts computed exactly from the result (the explanation may only use these):</div>
+              <ul>
+                {r.insights.facts.map((f, i) => (
+                  <li key={i}>{f}</li>
+                ))}
+              </ul>
+            </>
+          )}
+        </details>
+      ) : null}
 
       {!live && r.insights && r.insights.follow_up_questions.length > 0 && (
         <div className="followups">
@@ -122,5 +160,23 @@ export default function AssistantAnswer({ message, onAsk, live = false }: Props)
       )}
       {showTrace && <TraceDrawer runId={r.run_id} onClose={() => setShowTrace(false)} />}
     </div>
+  );
+}
+
+/** "✓ 4 numbers checked against the data", or a warning listing the numbers that matched nothing. */
+function VerifiedBadge({ insights }: { insights: InsightReport }) {
+  const bad = insights.unverified_numbers ?? [];
+  if (bad.length) {
+    return (
+      <p className="verify warn small">
+        ⚠ Could not verify {bad.join(", ")} against the data. Check the table before relying on {bad.length > 1 ? "them" : "it"}.
+      </p>
+    );
+  }
+  if (!insights.numbers_checked) return null;
+  return (
+    <p className="verify ok small" title="Every number in this explanation matches the query result or a fact computed from it.">
+      ✓ {insights.numbers_checked} number{insights.numbers_checked > 1 ? "s" : ""} checked against the data
+    </p>
   );
 }

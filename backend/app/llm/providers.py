@@ -15,6 +15,10 @@ def _secret(v: SecretStr | None) -> str | None:
     return v.get_secret_value() if v else None
 
 
+# Ollama model families that "think" before answering (OLLAMA_THINK=auto switches thinking off for them)
+THINKING_FAMILIES = ("qwen3", "deepseek-r1", "magistral", "phi4-reasoning", "cogito")
+
+
 class OllamaClient(LangChainClient):
     """Local open-source models via Ollama (no key)."""
 
@@ -25,8 +29,17 @@ class OllamaClient(LangChainClient):
         from langchain_ollama import ChatOllama
 
         s = self.settings
+        extra = {}
+        think = s.ollama_think
+        if think == "auto" and model.lower().startswith(THINKING_FAMILIES):
+            think = "off"
+        if think in ("on", "off"):
+            extra["reasoning"] = think == "on"
+        # Small models can get stuck repeating themselves. The timeout does not catch that (it only limits the wait for
+        # the next word), so cap the answer length. Thinking needs more room.
+        limit = s.llm_max_tokens if think == "on" else min(s.ollama_max_tokens, s.llm_max_tokens)
         return ChatOllama(model=model, base_url=s.ollama_base_url, temperature=s.llm_temperature,
-                          num_ctx=s.llm_num_ctx, client_kwargs={"timeout": s.llm_timeout_s})
+                          num_ctx=s.llm_num_ctx, num_predict=limit, client_kwargs={"timeout": s.llm_timeout_s}, **extra)
 
     def describe_error(self, label: str, e: Exception) -> str:
         if isinstance(e, httpx.ConnectError) or "connect" in str(e).lower():

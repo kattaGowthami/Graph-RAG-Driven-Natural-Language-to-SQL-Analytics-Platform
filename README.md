@@ -16,7 +16,9 @@ A conversational analytics assistant for a supply chain dataset. A team of **Lan
 it, runs it read-only, repairs its own errors, then charts and explains the result. It works with **any LLM**
 (local Ollama models, OpenAI, Gemini, Claude, Groq, OpenRouter) and **any SQL database**, through pluggable client
 factories. Every question, agent call and piece of feedback is logged at user, process and model level.
-Phase 2 adds **Graph RAG** schema retrieval, measured against the full-schema baseline.
+**Graph RAG** schema retrieval (Neo4j knowledge graph of tables, columns, glossary terms and values) sends the SQL agent only what each question needs: **~75–80% fewer schema tokens with every needed table retrieved** on 48 evaluation questions, including a held-out set ([details](docs/07-graph-rag.md)).
+End-to-end accuracy depends on the model: the small local `qwen2.5:3b` answers about half of the 14 held-out questions
+correctly ([results](docs/05-configuration-and-models.md)).
 
 📖 **[Documentation website](https://kattagowthami.github.io/Graph-RAG-Driven-Natural-Language-to-SQL-Analytics-Platform/)**:
 business overview, architecture, a guide to every file, setup, and model configuration
@@ -58,7 +60,8 @@ flowchart LR
 |---|---|
 | **Small single-purpose agents with Pydantic outputs**, wired by a LangGraph state machine | each output is validated; retries, parallelism and routing are plain code, not prompt tricks |
 | **Self-correcting SQL loop** | database and validation errors go back to the SQL agent (up to 3 attempts) |
-| **Two safety layers**: `sqlglot` static checks + a read-only DB role and transaction | generated SQL can never modify data, even if one layer fails |
+| **Two safety layers**: `sqlglot` static checks + a read-only DB role and transaction | a question can never modify data, even if one layer fails |
+| **Data changes need a second person** | the agent only proposes; an admin sees the exact rows before and after, may edit the SQL, and approves. A separate database role applies it ([how](docs/09-accounts-and-approvals.md)) |
 | **Chart agent returns a chart spec, not code** | safe to render, checked against the real columns, consistent styling; rules fall back when the LLM picks badly |
 | **Skip the LLM when it adds nothing** (empty results, single values) | faster answers and fewer tokens |
 | **Client factories for models and databases** | switch provider or database in `.env`; mix providers per agent |
@@ -68,11 +71,19 @@ flowchart LR
 
 ## Features
 
+The full list is on the [features page](docs/features.md).
+
+
 - **Natural language → SQL** for any SQL database, with a self-correcting retry loop: database errors are fed back to the model.
 - **Safe execution**: every query is parsed with `sqlglot`, only a single `SELECT` is allowed, only known tables can be
   used, and the query runs in a read-only transaction with a timeout and a row limit.
+- **Data changes with human approval**: editors ask in plain English, an admin reviews, edits, approves or rejects; every step is logged ([how](docs/09-accounts-and-approvals.md)).
+- **Asks instead of guessing** when a message is vague or a change has no value.
+- **Login and roles** (viewer, editor, admin) with hashed passwords and signed tokens.
 - **Automatic charts** and **LLM insights** generated in parallel.
-- **Conversational**: follow-up questions use the earlier turns ("now break that down by region").
+- **Explanations you can trust**: facts are computed in Python, every number the model writes is checked against the data (one automatic retry, then flagged), and the assumptions behind each answer are read from the SQL and shown ([how](docs/08-explanations.md)).
+- **Graph RAG schema retrieval**: a Neo4j knowledge graph of tables, columns, glossary terms, values and worked examples picks only what each question needs: about 75–80% fewer schema tokens with every needed table found on 48 test questions ([how](docs/07-graph-rag.md)).
+- **Conversational**: follow-up questions use the earlier turns ("now break that down by region"), and questions *about* an answer ("why is RapidRoute so low?", "explain this chart") are answered from that result without re-querying.
 - **Chat history**: users can reopen earlier chats and keep asking questions; results, charts and insights are stored.
 - **Feedback**: thumbs up or down plus a comment on every answer.
 - **Three levels of observability**, all stored in Postgres:
@@ -94,7 +105,7 @@ flowchart LR
 | Databases | Domain data in any SQLAlchemy database through a client factory (PostgreSQL, MySQL, SQLite, SQL Server, generic); app data in PostgreSQL `analytics_app` |
 | SQL safety | sqlglot + read-only database role |
 | Frontend | React, Vite, TypeScript, Recharts |
-| Graph RAG (phase 2) | pgvector + NetworkX knowledge graph of tables, columns and glossary terms |
+| Graph RAG | Neo4j (Aura) knowledge graph of tables, columns, glossary terms and values; full-text + vector search (nomic-embed-text via Ollama, or OpenAI/Gemini embeddings); shortest-path join completion |
 
 ## Repository layout
 
@@ -119,7 +130,7 @@ flowchart LR
 ├── data/                        # generated CSVs (git-ignored)
 ├── frontend/                    # React UI (Vite dev server on :3000)
 ├── notebooks/explore_postgres.ipynb  # browse both databases with pandas
-└── scripts/setup_postgres.sh    # one-time local Postgres setup (needs sudo)
+└── scripts/                     # setup_postgres.sh (one-time setup), setup_data_changes.sh (data changes); need sudo
 ```
 
 ## Synthetic supply chain dataset
@@ -253,11 +264,24 @@ The notebook reads the connection strings from `backend/.env`. It lists every ta
 shows columns and types, previews data, maps the foreign keys, runs example analyses, and queries the app database's
 user, run, agent-step and feedback logs.
 
+### Docker and deployment
+
+Separate images for the backend (`backend/Dockerfile`) and the frontend (`frontend/Dockerfile`, nginx), plus `docker-compose.yml` to run Postgres + backend + frontend together:
+
+```bash
+docker compose up --build -d     # then http://localhost:3000
+```
+
+Free cloud deployment (Neon Postgres + Render + Gemini) is described step by step in [docs/06-deployment.md](docs/06-deployment.md).
+
 ## API overview
 
 | Method | Path | Purpose |
 |---|---|---|
-| POST | `/api/users/login` | get or create a user by username |
+| POST | `/api/auth/signup`, `/api/auth/login`, `/api/auth/password` | accounts; returns a login token |
+| GET/PATCH | `/api/users`, `/api/users/{id}/role` | list users and set roles (admin) |
+| GET | `/api/changes`, `/api/changes/{id}` | data change requests |
+| PUT/POST | `/api/changes/{id}/sql`, `/approve`, `/reject`, `/cancel` | review a data change |
 | GET/POST | `/api/sessions` | list or create chat sessions |
 | GET/PATCH/DELETE | `/api/sessions/{id}` | open (with messages and results), rename, delete |
 | POST | `/api/chat/stream` | ask a question; streams progress events (SSE) and the final answer |
@@ -267,17 +291,22 @@ user, run, agent-step and feedback logs.
 | GET | `/api/analytics/overview`, `/api/analytics/agents`, `/api/analytics/me` | usage, quality and per-agent model stats |
 | GET | `/api/health` | database and LLM status |
 
-The current user is sent in the `X-User-Id` header. Login is username-only, which is fine for local use;
-real authentication is a later step.
+Send the login token as `Authorization: Bearer <token>`.
 
 ## Roadmap
 
 - [x] Phase 1: agents with the full schema and glossary in the prompt
 - [x] CI (GitHub Actions), documentation website, multi-provider LLMs, any-database clients, streaming results
-- [ ] Evaluation set (question → gold SQL) and a baseline accuracy/token report
-- [ ] Phase 2: Graph RAG schema retrieval (knowledge graph + pgvector), compared with the baseline
-- [ ] Human approval step before running SQL
-- [ ] Authentication
+- [x] Graph RAG schema retrieval (Neo4j knowledge graph, hybrid keyword + vector search, join-path completion)
+- [x] Retrieval evaluation set (48 questions with gold SQL, tuning + held-out) and token report
+- [x] End-to-end SQL accuracy script (full schema vs Graph RAG, any model)
+- [x] Answer questions about a previous result (explain the chart/table) without re-querying
+- [x] Verified explanations: facts engine, number check with retry, assumptions
+- [x] Few-shot worked examples from the knowledge graph, growing from 👍 feedback
+- [ ] End-to-end accuracy with a hosted model (Gemini / Groq free tier)
+- [x] Human approval for data changes, with roles and an audit log
+- [x] Authentication (passwords, signed tokens, viewer / editor / admin)
+- [x] Clarifying questions
 
 ## License
 

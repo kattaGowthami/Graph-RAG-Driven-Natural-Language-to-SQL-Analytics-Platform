@@ -54,7 +54,7 @@ START
 | Step | What it does | Uses the LLM? |
 |---|---|---|
 | ① **router** | Decides whether this is a data question, small talk ("hi") or off-topic. For follow-ups, rewrites the question so it makes sense alone: "now by region" becomes "On-time delivery rate by carrier and region". | yes |
-| ② **load_schema_context** | Builds the "cheat sheet" for the SQL agent: every table, column, join key and glossary term. *(Phase 2 replaces this one step with Graph RAG.)* | no |
+| ② **load_schema_context** | Builds the "cheat sheet" for the SQL agent: every table, column, join key and glossary term. With `SCHEMA_CONTEXT_MODE=graph_rag`, only the tables and columns this question needs, retrieved from a knowledge graph (see [Graph RAG](07-graph-rag.md)). | no |
 | ③ **sql_agent** | Writes one SQL `SELECT` query. On a retry it also sees its previous attempts and the exact error messages. | yes |
 | ④ **validate_sql** | Safety check before anything touches the database (see below). | no |
 | ⑤ **execute_sql** | Runs the query read-only, with a 15-second timeout and at most 1,000 rows. | no |
@@ -172,17 +172,12 @@ These logs make it possible to:
 - **compare models**: run the same questions on Ollama and on Gemini, then compare by `model` in `agent_steps`
 - **build an evaluation set** from questions that got a thumbs-down
 
-## Graph RAG (phase 2, coming next)
+## Graph RAG
 
-Right now the SQL agent receives the **whole** schema and glossary in every prompt (about 2,500 tokens). That works
-for 8 tables, but a real company might have 500 tables, which won't fit in a prompt and would confuse the model.
+The SQL agent can receive either the **whole** schema and glossary (`SCHEMA_CONTEXT_MODE=full`, about 2,700 tokens)
+or only the part the question needs (`SCHEMA_CONTEXT_MODE=graph_rag`, about 500 tokens).
 
-Graph RAG will build a **knowledge graph** in which tables, columns and glossary terms are nodes, and "belongs to",
-"joins with" and "means" are edges. For each question it will:
-1. find the closest nodes using embeddings (vector search, with pgvector)
-2. walk the graph to pull in related columns and the join path between the tables
-3. send the SQL agent only that small, relevant part of the schema
-
-Only step ② (`load_schema_context`) changes. The `SchemaContextProvider` interface in
-`backend/app/services/metadata.py` is already in place for it. The full-schema results gathered now are the
-**baseline**: Graph RAG has to match them on accuracy while using far fewer tokens.
+Graph RAG stores tables, columns, glossary terms and example values as a **knowledge graph** in Neo4j. For each
+question it finds the closest nodes (keyword + vector search), follows the graph to the tables and columns they
+belong to, adds the join path between the tables, and sends the SQL agent only that. Only step ② changes; the agents
+are the same. Full details and evaluation results: [Graph RAG](07-graph-rag.md).

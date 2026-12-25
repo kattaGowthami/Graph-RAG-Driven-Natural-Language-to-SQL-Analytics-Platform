@@ -12,14 +12,14 @@ from app.llm.base import LLMError
 from app.schemas.agents import (
     ChartSpec,
     ColumnInfo,
-    InsightReport,
+    InsightDraft,
     IntentDecision,
     LLMUsage,
     QueryResult,
     SQLGeneration,
 )
 from app.services.metadata import FullSchemaProvider
-from app.services.tracker import RunTracker
+from app.services.run_tracker import RunTracker
 
 
 class MemoryTracker(RunTracker):
@@ -73,10 +73,11 @@ RESULT = QueryResult(
 )
 
 
-def run(llm, execute, max_attempts=3, datasource=None):
+def run(llm, execute, max_attempts=3, datasource=None, schema_provider=None):
     tracker = MemoryTracker()
     deps = AgentDeps(llm=llm, datasource=datasource or FakeDataSource(execute), tracker=tracker,
-                     schema_provider=FullSchemaProvider(), settings=Settings(max_sql_attempts=max_attempts))
+                     schema_provider=schema_provider or FullSchemaProvider(),
+                     settings=Settings(max_sql_attempts=max_attempts))
     final = build_graph().invoke(AgentState(run_id=str(tracker.run_id), question="On-time rate by carrier?"),
                                  config={"configurable": {"deps": deps}})
     return final, tracker
@@ -92,7 +93,7 @@ def test_happy_path_runs_chart_and_insight():
         SQLGeneration: [SQLGeneration(reasoning="group shipments",
                                       sql="SELECT carrier, 1 AS on_time_pct FROM shipments GROUP BY carrier")],
         ChartSpec: [ChartSpec(chart_type="bar", title="OTD", x_field="carrier", y_fields=["on_time_pct"])],
-        InsightReport: [InsightReport(summary="RapidRoute is the least reliable carrier at 70.1%.")],
+        InsightDraft: [InsightDraft(summary="RapidRoute is the least reliable carrier at 70.1%.")],
     })
     final, tracker = run(llm, lambda sql: RESULT)
     assert final["status"] == "success"
@@ -118,7 +119,7 @@ def test_db_error_is_fed_back_and_fixed():
         SQLGeneration: [SQLGeneration(reasoning="", sql="SELECT ontime FROM shipments"),
                         SQLGeneration(reasoning="", sql="SELECT carrier, 1 AS on_time_pct FROM shipments")],
         ChartSpec: [ChartSpec(chart_type="bar", title="t", x_field="nope", y_fields=["nope"])],  # invalid -> heuristic
-        InsightReport: [InsightReport(summary="ok")],
+        InsightDraft: [InsightDraft(summary="ok")],
     })
     final, _ = run(llm, execute)
     assert final["status"] == "success" and final["attempts"] == 2
@@ -180,7 +181,7 @@ def test_single_value_becomes_kpi_without_llm():
     llm = FakeLLM({
         IntentDecision: [intent()],
         SQLGeneration: [SQLGeneration(reasoning="", sql="SELECT SUM(subtotal) AS total_revenue FROM invoices")],
-        InsightReport: [InsightReport(summary="Total revenue is 123.4.")],
+        InsightDraft: [InsightDraft(summary="Total revenue is 123.4.")],
     })
     final, _ = run(llm, lambda sql: one)
     assert final["chart"].chart_type == "kpi" and final["chart"].y_fields == ["total_revenue"]

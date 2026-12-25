@@ -52,6 +52,11 @@ class User(Base):
     display_name: Mapped[str | None] = mapped_column(String(128))
     created_at: Mapped[datetime] = _created()
     last_seen_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    # Empty for accounts created before passwords existed: the first sign-in sets one.
+    password_hash: Mapped[str | None] = mapped_column(String(255))
+    role: Mapped[str] = mapped_column(String(16), nullable=False, default="viewer", server_default="viewer")
+    # Part of every login token: raising it signs the user out everywhere (password change or reset).
+    token_version: Mapped[int] = mapped_column(Integer, nullable=False, default=0, server_default="0")
 
     sessions: Mapped[list[ChatSession]] = relationship(back_populates="user")
 
@@ -102,7 +107,7 @@ class QueryRun(Base):
         ForeignKey(f"{APP_SCHEMA}.chat_sessions.id"), index=True, nullable=False
     )
     question: Mapped[str] = mapped_column(Text, nullable=False)
-    # running | success | failed | answered (small talk)
+    # running | success | failed | answered (small talk) | clarification | pending_change
     status: Mapped[str] = mapped_column(String(16), nullable=False, default="running")
     intent: Mapped[str | None] = mapped_column(String(32))
     schema_context_mode: Mapped[str | None] = mapped_column(String(16))
@@ -167,3 +172,55 @@ class Feedback(Base):
     )
 
     run: Mapped[QueryRun] = relationship(back_populates="feedback")
+
+
+class ChangeRequest(Base):
+    """A proposed INSERT / UPDATE / DELETE on the business data. Nothing is applied until a reviewer approves it."""
+
+    __tablename__ = "change_requests"
+    __table_args__ = {"schema": APP_SCHEMA}
+
+    id: Mapped[uuid.UUID] = _uuid_pk()
+    run_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey(f"{APP_SCHEMA}.query_runs.id"), index=True)
+    requested_by: Mapped[uuid.UUID] = mapped_column(ForeignKey(f"{APP_SCHEMA}.users.id"), index=True, nullable=False)
+    request_text: Mapped[str] = mapped_column(Text, nullable=False)
+    explanation: Mapped[str | None] = mapped_column(Text)
+    operation: Mapped[str] = mapped_column(String(16), nullable=False)  # insert | update | delete
+    target_table: Mapped[str] = mapped_column(String(128), nullable=False)
+    original_sql: Mapped[str] = mapped_column(Text, nullable=False)  # what the agent wrote
+    sql: Mapped[str] = mapped_column(Text, nullable=False)  # current version (a reviewer may edit it)
+    # Raised on every edit or refreshed preview. Approvals name the revision, so nobody approves something unseen.
+    revision: Mapped[int] = mapped_column(Integer, nullable=False, default=1)
+    affected_rows: Mapped[int] = mapped_column(Integer, nullable=False)
+    before_rows: Mapped[list[dict[str, Any]]] = mapped_column(JsonType, nullable=False)
+    after_rows: Mapped[list[dict[str, Any]]] = mapped_column(JsonType, nullable=False)
+    # pending -> applying -> applied | failed ; pending -> rejected | cancelled
+    status: Mapped[str] = mapped_column(String(16), nullable=False, default="pending", index=True)
+    error: Mapped[str | None] = mapped_column(Text)
+    created_at: Mapped[datetime] = _created()
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), onupdate=func.now(), nullable=False
+    )
+
+    requester: Mapped[User] = relationship(foreign_keys=[requested_by])
+    events: Mapped[list[ChangeEvent]] = relationship(back_populates="change", order_by="ChangeEvent.created_at")
+
+
+class ChangeEvent(Base):
+    """Audit log of a change request: who did what, when, and with which SQL. Rows are only ever added."""
+
+    __tablename__ = "change_events"
+    __table_args__ = {"schema": APP_SCHEMA}
+
+    id: Mapped[uuid.UUID] = _uuid_pk()
+    change_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey(f"{APP_SCHEMA}.change_requests.id"), index=True, nullable=False)
+    actor_id: Mapped[uuid.UUID] = mapped_column(ForeignKey(f"{APP_SCHEMA}.users.id"), nullable=False)
+    action: Mapped[str] = mapped_column(String(24), nullable=False)
+    note: Mapped[str | None] = mapped_column(Text)
+    sql: Mapped[str | None] = mapped_column(Text)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.clock_timestamp(), nullable=False)
+
+    change: Mapped[ChangeRequest] = relationship(back_populates="events")
+    actor: Mapped[User] = relationship()

@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import datetime as dt
 from dataclasses import dataclass
 from typing import Any, Literal
 
@@ -7,10 +8,11 @@ from pydantic import BaseModel, Field
 
 from app.config import Settings
 from app.datasources.base import DataSourceClient
+from app.datasources.change_writer import ChangeWriter
 from app.llm.base import AgentLLM
-from app.schemas.agents import ChartSpec, InsightReport, QueryResult
+from app.schemas.agents import ChangeProposal, ChartSpec, InsightReport, QueryResult
 from app.services.metadata import SchemaContextProvider
-from app.services.tracker import RunTracker
+from app.services.run_tracker import RunTracker
 
 
 class HistoryTurn(BaseModel):
@@ -19,6 +21,10 @@ class HistoryTurn(BaseModel):
     question: str
     sql: str | None = None
     answer: str | None = None
+    rows: list[dict[str, Any]] = Field(default_factory=list)  # result preview, for questions about this answer
+    row_count: int | None = None
+    chart: dict[str, Any] | None = None
+    asked_clarification: bool = False  # `answer` was a question back to the user
 
 
 class SQLAttempt(BaseModel):
@@ -50,13 +56,16 @@ class AgentState(BaseModel):
     sql_reasoning: str | None = None
     validated_sql: str | None = None
     error: str | None = None
-    error_stage: Literal["llm", "validation", "execution"] | None = None
+    error_stage: Literal["llm", "validation", "execution", "blocked"] | None = None
     failed_attempts: list[SQLAttempt] = Field(default_factory=list)
 
     # results
     result: QueryResult | None = None
     chart: ChartSpec | None = None
     insights: InsightReport | None = None
+
+    # data changes: a checked, previewed proposal that waits for a human approval
+    change: ChangeProposal | None = None
 
     # final
     status: str = "running"
@@ -72,4 +81,7 @@ class AgentDeps:
     tracker: RunTracker
     schema_provider: SchemaContextProvider
     settings: Settings
+    as_of: dt.date | None = None  # day that relative dates count from; None = the real current date
+    user_role: str = "viewer"  # viewer | editor | admin
+    change_writer: ChangeWriter | None = None  # None = the app is read-only
     extra: dict[str, Any] | None = None

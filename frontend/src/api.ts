@@ -1,8 +1,12 @@
 import type {
   AgentStats,
+  Auth,
+  Change,
+  ChangeDetail,
   Feedback,
   Health,
   OverviewStats,
+  Role,
   RunDetail,
   Session,
   SessionDetail,
@@ -11,47 +15,80 @@ import type {
   UserStats,
 } from "./types";
 
-const USER_KEY = "nl2sql.user";
+const AUTH_KEY = "nl2sql.auth";
+localStorage.removeItem("nl2sql.user"); // login format used before passwords existed
 
-export function getStoredUser(): User | null {
-  const raw = localStorage.getItem(USER_KEY);
-  return raw ? (JSON.parse(raw) as User) : null;
+export function getStoredAuth(): Auth | null {
+  try {
+    const auth = JSON.parse(localStorage.getItem(AUTH_KEY) ?? "null") as Auth | null;
+    return auth && new Date(auth.expires_at) > new Date() ? auth : null;
+  } catch {
+    return null;
+  }
 }
 
-export function storeUser(user: User | null) {
-  if (user) localStorage.setItem(USER_KEY, JSON.stringify(user));
-  else localStorage.removeItem(USER_KEY);
+export function storeAuth(auth: Auth | null) {
+  if (auth) localStorage.setItem(AUTH_KEY, JSON.stringify(auth));
+  else localStorage.removeItem(AUTH_KEY);
 }
+
+/** Called when the server no longer accepts the login token. */
+let onExpired: () => void = () => undefined;
+export function onSessionExpired(handler: () => void) {
+  onExpired = handler;
+}
+
+async function fail(res: Response): Promise<never> {
+  let detail = res.statusText || `Error ${res.status}`;
+  try {
+    const data = await res.json();
+    if (typeof data.detail === "string") detail = data.detail;
+    else if (Array.isArray(data.detail)) detail = data.detail.map((d: { msg: string }) => d.msg).join(". ");
+  } catch {
+    /* not json */
+  }
+  if (res.status === 401 && getStoredAuth()) onExpired();
+  throw new Error(detail);
+}
+
+// Where the backend lives. Empty = same origin (Vite dev proxy or the nginx container forward /api).
+// Set VITE_API_BASE=https://your-backend.example.com at build time when the UI is hosted separately.
+const API_BASE = (import.meta.env.VITE_API_BASE ?? "").replace(/\/$/, "");
 
 function headers(): HeadersInit {
-  const user = getStoredUser();
+  const auth = getStoredAuth();
   return {
     "Content-Type": "application/json",
-    ...(user ? { "X-User-Id": user.id } : {}),
+    ...(auth ? { Authorization: `Bearer ${auth.token}` } : {}),
   };
 }
 
 async function request<T>(method: string, path: string, body?: unknown): Promise<T> {
-  const res = await fetch(`/api${path}`, {
+  const res = await fetch(`${API_BASE}/api${path}`, {
     method,
     headers: headers(),
     body: body === undefined ? undefined : JSON.stringify(body),
   });
-  if (!res.ok) {
-    let detail = res.statusText;
-    try {
-      const data = await res.json();
-      detail = typeof data.detail === "string" ? data.detail : JSON.stringify(data.detail);
-    } catch {
-      /* not json */
-    }
-    throw new Error(`${res.status}: ${detail}`);
-  }
+  if (!res.ok) return fail(res);
   return res.status === 204 ? (undefined as T) : ((await res.json()) as T);
 }
 
 export const api = {
-  login: (username: string) => request<User>("POST", "/users/login", { username }),
+  login: (username: string, password: string) => request<Auth>("POST", "/auth/login", { username, password }),
+  signup: (username: string, password: string) => request<Auth>("POST", "/auth/signup", { username, password }),
+  changePassword: (current_password: string, new_password: string) =>
+    request<Auth>("POST", "/auth/password", { current_password, new_password }),
+  whoami: () => request<User>("GET", "/users/me"),
+  listUsers: () => request<User[]>("GET", "/users"),
+  setRole: (id: string, role: Role) => request<User>("PATCH", `/users/${id}/role`, { role }),
+  listChanges: (state: "pending" | "all") => request<Change[]>("GET", `/changes?state=${state}`),
+  getChange: (id: string) => request<ChangeDetail>("GET", `/changes/${id}`),
+  editChange: (id: string, sql: string, revision: number) =>
+    request<ChangeDetail>("PUT", `/changes/${id}/sql`, { sql, revision }),
+  approveChange: (id: string, revision: number, note: string | null) =>
+    request<ChangeDetail>("POST", `/changes/${id}/approve`, { revision, note }),
+  rejectChange: (id: string, note: string | null) => request<ChangeDetail>("POST", `/changes/${id}/reject`, { note }),
+  cancelChange: (id: string) => request<ChangeDetail>("POST", `/changes/${id}/cancel`),
   listSessions: () => request<Session[]>("GET", "/sessions"),
   getSession: (id: string) => request<SessionDetail>("GET", `/sessions/${id}`),
   renameSession: (id: string, title: string) => request<Session>("PATCH", `/sessions/${id}`, { title }),
@@ -73,16 +110,13 @@ export async function streamChat(
   onEvent: (e: StreamEvent) => void,
   signal?: AbortSignal,
 ): Promise<void> {
-  const res = await fetch("/api/chat/stream", {
+  const res = await fetch(`${API_BASE}/api/chat/stream`, {
     method: "POST",
     headers: headers(),
     body: JSON.stringify({ question, session_id: sessionId }),
     signal,
   });
-  if (!res.ok || !res.body) {
-    const text = await res.text();
-    throw new Error(`${res.status}: ${text || res.statusText}`);
-  }
+  if (!res.ok || !res.body) return fail(res);
   const reader = res.body.getReader();
   const decoder = new TextDecoder();
   let buffer = "";

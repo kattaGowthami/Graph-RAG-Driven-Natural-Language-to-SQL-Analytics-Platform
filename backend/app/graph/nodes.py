@@ -2,18 +2,35 @@
 
 from __future__ import annotations
 
+import datetime as dt
 import json
-import statistics
+import re
 import time
 from typing import Any
 
 from langchain_core.runnables import RunnableConfig
 
+from app.datasources.change_writer import ChangeError
+from app.datasources.sqlalchemy_source import infer_kind
 from app.graph import prompts
 from app.graph.state import AgentDeps, AgentState, SQLAttempt
 from app.llm.base import LLMError
-from app.schemas.agents import ChartSpec, InsightReport, IntentDecision, QueryResult, SQLGeneration
-from app.services.sql_validator import validate_sql
+from app.schemas.agents import (
+    ChangeGeneration,
+    ChangeProposal,
+    ChartSpec,
+    FollowUpAnswer,
+    InsightDraft,
+    InsightReport,
+    IntentDecision,
+    QueryResult,
+    SQLGeneration,
+)
+from app.services.assumptions import sql_assumptions
+from app.services.facts import compute_facts
+from app.services.metadata import get_full_provider, load_catalog
+from app.services.number_verification import check_numbers, numbers_in_rows
+from app.services.sql_validator import validate_change, validate_sql, values_not_from_user
 
 
 def _deps(config: RunnableConfig) -> AgentDeps:
@@ -45,25 +62,95 @@ def router(state: AgentState, config: RunnableConfig) -> dict[str, Any]:
 
     d.tracker.record(node="router", agent="router", status="ok", latency_ms=_ms(start), usage=usage,
                      input={"question": state.question, "history_turns": len(state.history)}, output=decision)
-    standalone = decision.standalone_question.strip() or state.question
-    return {"intent": decision.intent, "reply": decision.reply or None, "standalone_question": standalone}
+    standalone = decision.standalone_question.strip()
+    if not standalone:
+        # A short answer such as "60000" means nothing without the question(s) it answers.
+        standalone = state.question
+        for turn in reversed(state.history):
+            if not turn.asked_clarification:
+                break
+            standalone = f"{turn.question} ({turn.answer} {standalone})"
+    intent, reply = _check_intent(decision.intent, decision.reply.strip(), standalone, state, d)
+    return {"intent": intent, "reply": reply or None, "standalone_question": standalone}
+
+
+_CHANGE_VERB = re.compile(
+    r"\b(add|insert|create|register|update|change|set|edit|modify|delete|remove|correct|fix|mark|increase|decrease"
+    r"|raise|lower|reduce|rename|activate|deactivate|cancel|assign|move|replace)\w*\b", re.IGNORECASE)
+
+
+# "remove cancelled invoices and show it by region" changes the question, not the data.
+_READ_VERB = re.compile(
+    r"\b(show|list|display|compare|chart|plot|graph|group|break|split|filter|sort)\b", re.IGNORECASE)
+_GREETING = re.compile(r"^\W*(hi|hello|hey|thanks|thank you|good (morning|afternoon|evening))\W*$", re.IGNORECASE)
+
+# Whole messages with no subject at all. Small models rarely ask back on their own.
+_VAGUE = re.compile(
+    r"^\W*((can you |please )*(show|give|tell)( me| us)?|what about|how is|how's|what is|what's)?\s*"
+    r"(the|our|my|some|a)?\s*"
+    r"(overall |latest |current )?(performance|numbers|status|data|report|stats|statistics|details|results|info)\W*$"
+    r"|^\W*how are (we|things)( doing| going)?\W*$", re.IGNORECASE)
+
+
+def _check_intent(intent: str, reply: str, standalone: str, state: AgentState, d: AgentDeps) -> tuple[str, str]:
+    """Plain-code rules on top of the model's choice: small models get some wrong."""
+    last = state.history[-1] if state.history else None
+    asked_before = last is not None and last.asked_clarification
+    if _GREETING.match(state.question):
+        return "small_talk", reply or "Hello! Ask me about sales, stock, deliveries, customers or suppliers."
+    if not state.history and _VAGUE.match(state.question):
+        return "needs_clarification", (reply if intent == "needs_clarification" and reply else
+                                       "Which part do you mean: sales, deliveries, stock levels or payments?")
+    if intent == "needs_clarification" and (asked_before or not reply):
+        return "data_question", ""  # never ask twice in a row: answer with the best reading
+    if intent == "data_change":
+        said = f"{state.question} {standalone} {last.question if asked_before and last else ''}"
+        if not _CHANGE_VERB.search(said) or _READ_VERB.search(state.question):
+            return "data_question", ""
+        if d.change_writer is None:
+            return "change_denied", "This assistant is read-only here: data changes are switched off on this server."
+        if d.user_role not in ("editor", "admin"):
+            return "change_denied", ("Your role is viewer, so you can ask questions but not request data changes. "
+                                     "Ask an admin for the editor role.")
+    return intent, reply
 
 
 def route_after_router(state: AgentState) -> str:
-    return "load_schema_context" if state.intent == "data_question" else "finalize"
+    if state.intent == "about_previous_result" and any(t.rows for t in state.history):
+        return "explain_previous"
+    if state.intent in ("data_question", "about_previous_result", "data_change"):
+        return "load_schema_context"
+    return "finalize"
+
+
+def route_after_schema(state: AgentState) -> str:
+    return "change_agent" if state.intent == "data_change" else "sql_agent"
 
 
 # --------------------------------------------------------------------------- schema context
 
 
 def load_schema_context(state: AgentState, config: RunnableConfig) -> dict[str, Any]:
+    """Full schema (baseline) or Graph RAG retrieval, depending on SCHEMA_CONTEXT_MODE."""
     d = _deps(config)
     start = time.perf_counter()
-    ctx = d.schema_provider.get_context(state.standalone_question or state.question)
-    d.tracker.record(node="load_schema_context", agent="system", status="ok", latency_ms=_ms(start),
-                     input={"mode": ctx.mode},
-                     output={"tables": ctx.tables, "chars": len(ctx.text), "approx_tokens": len(ctx.text) // 4})
-    return {"schema_mode": ctx.mode, "schema_context": ctx.text, "allowed_tables": ctx.tables}
+    question = state.standalone_question or state.question
+    previous_sql = next((t.sql for t in reversed(state.history) if t.sql), None)
+    status, error = "ok", None
+    try:
+        ctx = d.schema_provider.get_context(question, previous_sql=previous_sql)
+    except Exception as e:  # noqa: BLE001 - e.g. Neo4j unreachable mid-run
+        if not d.settings.graph_rag_fallback_full:
+            raise
+        status, error = "fallback", f"{d.schema_provider.mode} failed, used the full schema: {e}"
+        ctx = get_full_provider().get_context(question)
+    d.tracker.record(node="load_schema_context", agent="system", status=status, latency_ms=_ms(start),
+                     input={"mode": ctx.mode, "question": question, "previous_sql": bool(previous_sql)},
+                     output={"tables": ctx.tables, "chars": len(ctx.text), "approx_tokens": len(ctx.text) // 4,
+                             **ctx.details},
+                     error=error)
+    return {"schema_mode": ctx.mode, "schema_context": ctx.text,
+            "allowed_tables": ctx.allowed_tables or ctx.tables}
 
 
 # --------------------------------------------------------------------------- SQL agent loop
@@ -79,6 +166,7 @@ def sql_agent(state: AgentState, config: RunnableConfig) -> dict[str, Any]:
     system = prompts.SQL_SYSTEM.format(
         dialect_name=ds.display_name,
         schema_rule=schema_rule,
+        today=(f"{d.as_of.isoformat()} (the latest day in the data)" if d.as_of else dt.date.today().isoformat()),
         dialect_hints=prompts.DIALECT_HINTS.get(ds.dialect, ""),
         schema_context=state.schema_context,
     )
@@ -119,6 +207,7 @@ def validate_sql_node(state: AgentState, config: RunnableConfig) -> dict[str, An
         schema=d.datasource.schema,
         max_rows=d.settings.max_result_rows,
         dialect=d.datasource.dialect,
+        as_of=d.as_of,
     )
     d.tracker.record(node="validate_sql", agent="system", status="ok" if outcome.ok else "error",
                      attempt=state.attempts, latency_ms=_ms(start), input={"sql": state.candidate_sql},
@@ -168,6 +257,101 @@ def route_after_execute(state: AgentState, config: RunnableConfig) -> str | list
     if state.result is not None:
         return ["chart_agent", "insight_agent"]  # run in parallel
     return _retry_or_finalize(state, config)
+
+
+def route_after_execute_sql_only(state: AgentState, config: RunnableConfig) -> str:
+    return "finalize" if state.result is not None else _retry_or_finalize(state, config)
+
+
+# --------------------------------------------------------------------------- data changes (proposal only)
+
+
+def change_agent(state: AgentState, config: RunnableConfig) -> dict[str, Any]:
+    """Write ONE insert/update/delete for the user's instruction, or ask for the missing details."""
+    d = _deps(config)
+    attempt = state.attempts + 1
+    start = time.perf_counter()
+    ds = d.datasource
+    schema_rule = (f"- Tables are in schema `{ds.schema}` (the default schema is set, so unqualified names work)."
+                   if ds.schema else "- Use unqualified table names.")
+    system = prompts.CHANGE_SYSTEM.format(dialect_name=ds.display_name, schema_rule=schema_rule,
+                                          schema_context=state.schema_context)
+    retry = ""
+    if state.failed_attempts:
+        retry = prompts.SQL_RETRY.format(attempts="\n".join(
+            f"Attempt {i}:\n{a.sql}\nError: {a.error}\n" for i, a in enumerate(state.failed_attempts, 1)))
+    user = prompts.CHANGE_USER.format(question=state.standalone_question or state.question, retry=retry)
+    try:
+        gen, usage = d.llm.invoke(agent="sql", schema=ChangeGeneration, system=system, user=user)
+    except LLMError as e:
+        d.tracker.record(node="change_agent", agent="sql", model=d.llm.describe("sql"), status="error",
+                         attempt=attempt, latency_ms=_ms(start), input={"user_prompt": user}, error=str(e))
+        return {"attempts": attempt, "candidate_sql": None, "error": str(e), "error_stage": "llm"}
+    d.tracker.record(node="change_agent", agent="sql", status="ok", attempt=attempt, latency_ms=_ms(start),
+                     usage=usage, input={"user_prompt": user}, output=gen)
+    if not gen.sql.strip():
+        ask = gen.missing_details.strip() or "Which record should change, and what is the new value?"
+        return {"attempts": attempt, "intent": "needs_clarification", "reply": ask, "error": None,
+                "error_stage": None}
+    return {"attempts": attempt, "candidate_sql": gen.sql, "sql_reasoning": gen.explanation, "error": None,
+            "error_stage": None}
+
+
+def route_after_change_agent(state: AgentState) -> str:
+    return "preview_change" if state.intent == "data_change" and state.error_stage != "llm" else "finalize"
+
+
+def preview_change(state: AgentState, config: RunnableConfig) -> dict[str, Any]:
+    """Check the statement, then try it in a transaction that is always rolled back, to see the affected rows."""
+    d = _deps(config)
+    start = time.perf_counter()
+    catalog = load_catalog()
+    keys = {t.name: t.primary_key for t in catalog.tables if t.primary_key}
+    # The tables found for the question are only a hint; the checker accepts any table of the schema.
+    plan, error = validate_change(state.candidate_sql or "", allowed_tables=catalog.table_names,
+                                  schema=d.datasource.schema, primary_keys=keys, dialect=d.datasource.dialect)
+    if plan is not None and (missing := values_not_from_user(plan.sql, _said_by_user(state), d.datasource.dialect)):
+        names = [m.replace("_", " ") for m in missing if m]
+        ask = (f"What should the {' and the '.join(names)} be?" if names else
+               "Which record exactly do you mean? Please give its ID or full name.")
+        d.tracker.record(node="preview_change", agent="system", status="error", attempt=state.attempts,
+                         latency_ms=_ms(start), input={"sql": state.candidate_sql},
+                         error=f"Value not given by the user: {', '.join(names) or 'record selection'}")
+        return {"intent": "needs_clarification", "reply": ask, "error": None, "error_stage": None}
+    stage, preview = "validation", None
+    if plan is not None:
+        assert d.change_writer is not None  # checked by the router
+        try:
+            preview = d.change_writer.preview(plan, keys.get(plan.table))
+        except ChangeError as e:  # nothing matches, too many rows: rewriting would only change what the user asked
+            error, stage = str(e), "blocked"
+        except Exception as e:  # noqa: BLE001 - database error
+            error = _db_error_message(e)
+            broken_rule = getattr(getattr(e, "orig", None), "sqlstate", None) in ("23503", "23514", "42501")
+            stage = "blocked" if broken_rule else "execution"
+    d.tracker.record(node="preview_change", agent="system", status="ok" if preview else "error",
+                     attempt=state.attempts, latency_ms=_ms(start), input={"sql": state.candidate_sql},
+                     output={"operation": plan.operation, "table": plan.table,
+                             "affected_rows": preview.affected} if plan and preview else None, error=error)
+    if plan is None or preview is None:
+        failed = [*state.failed_attempts, SQLAttempt(sql=state.candidate_sql or "", error=error or "",
+                                                     stage="validation" if stage == "validation" else "execution")]
+        return {"error": error, "error_stage": stage, "failed_attempts": failed}
+    return {"error": None, "error_stage": None, "change": ChangeProposal(
+        operation=plan.operation, table=plan.table, sql=plan.sql, explanation=state.sql_reasoning or "",
+        affected_rows=preview.affected, before_rows=preview.before, after_rows=preview.after)}
+
+
+def _said_by_user(state: AgentState) -> str:
+    """Only words the user typed and data already shown to them. Not the router's rewrite: that is model output."""
+    shown = [str(v) for t in state.history for r in t.rows for v in r.values() if isinstance(v, str)]
+    return "\n".join([*(t.question for t in state.history), state.question, *shown])
+
+
+def route_after_preview(state: AgentState, config: RunnableConfig) -> str:
+    if state.change is not None or state.intent == "needs_clarification" or state.error_stage == "blocked":
+        return "finalize"
+    return "change_agent" if state.attempts < _deps(config).settings.max_sql_attempts else "finalize"
 
 
 # --------------------------------------------------------------------------- chart agent
@@ -250,56 +434,107 @@ def chart_agent(state: AgentState, config: RunnableConfig) -> dict[str, Any]:
 # --------------------------------------------------------------------------- insight agent
 
 
-def _column_stats(result: QueryResult) -> str:
-    lines = []
-    for name in _numeric_cols(result):
-        vals = [r[name] for r in result.rows if isinstance(r.get(name), int | float)]
-        if len(vals) >= 2:
-            lines.append(f"- {name}: min={min(vals):,.2f} max={max(vals):,.2f} "
-                         f"mean={statistics.fmean(vals):,.2f} sum={sum(vals):,.2f}")
-    return ("Numeric column stats:\n" + "\n".join(lines) + "\n") if lines else ""
-
-
 def insight_agent(state: AgentState, config: RunnableConfig) -> dict[str, Any]:
+    """Explain the result: facts computed in Python -> LLM writes a structured explanation -> every number in it is
+    checked against the data (one retry if some don't match) -> assumptions read from the SQL are attached."""
     d = _deps(config)
     result = state.result
     assert result is not None
     question = state.standalone_question or state.question
+    assumptions = sql_assumptions(state.validated_sql or "", load_catalog(), question)
     if result.row_count == 0:  # nothing to analyse: answer instantly instead of calling the model
         report = InsightReport(
             summary="The query ran successfully but returned no rows: no data matches this question.",
-            key_findings=[],
-            recommendations=[],
             follow_up_questions=["What date range does the data cover?",
                                  "Show the same question without filters"],
+            assumptions=assumptions,
         )
         d.tracker.record(node="insight_agent", agent="insight", model="rule:empty_result", status="ok",
                          latency_ms=0, input={"row_count": 0}, output=report)
         return {"insights": report}
+
+    facts = compute_facts(result)
     shown = min(result.row_count, 30)
     user = prompts.INSIGHT_USER.format(
         question=question,
         sql=state.validated_sql,
+        facts=facts.render(),
         row_count=result.row_count,
-        truncated=" (truncated)" if result.truncated else "",
+        truncated=", truncated" if result.truncated else "",
         columns=", ".join(c.name for c in result.columns),
-        stats=_column_stats(result),
         shown=shown,
         rows="\n".join(json.dumps(r, default=str) for r in result.rows[:shown]),
     )
+    allowed = numbers_in_rows(result.rows) + facts.numbers
+    context = f"{question}\n{state.validated_sql}"
+    draft, check, prompt = None, None, user
+    for attempt in (1, 2):
+        start = time.perf_counter()
+        try:
+            draft, usage = d.llm.invoke(agent="insight", schema=InsightDraft, system=prompts.INSIGHT_SYSTEM,
+                                        user=prompt)
+        except LLMError as e:
+            d.tracker.record(node="insight_agent", agent="insight", model=d.llm.describe("insight"), status="error",
+                             attempt=attempt, latency_ms=_ms(start), input={"user_prompt": prompt}, error=str(e))
+            break
+        check = check_numbers(_draft_text(draft), allowed, context)
+        d.tracker.record(node="insight_agent", agent="insight", status="ok", attempt=attempt, latency_ms=_ms(start),
+                         usage=usage, input={"user_prompt": prompt},
+                         output={**draft.model_dump(), "numbers_checked": check.checked,
+                                 "unverified_numbers": check.unverified})
+        if check.ok:
+            break
+        prompt = user + prompts.INSIGHT_RETRY.format(numbers=", ".join(check.unverified))
+
+    if draft is None:
+        report = InsightReport(
+            summary=f"The query returned {result.row_count} row(s). Automatic insights are unavailable right now.",
+            key_findings=facts.lines[1:4], assumptions=assumptions, facts=facts.lines)
+    else:
+        report = InsightReport(**draft.model_dump(), assumptions=assumptions, facts=facts.lines,
+                               numbers_checked=check.checked if check else 0,
+                               unverified_numbers=check.unverified if check else [])
+    return {"insights": report}
+
+
+def _draft_text(draft: InsightDraft) -> str:
+    return "\n".join([draft.summary, *draft.key_findings, *draft.recommendations])
+
+
+# --------------------------------------------------------------------------- questions about the previous answer
+
+
+def explain_previous(state: AgentState, config: RunnableConfig) -> dict[str, Any]:
+    """Answer "explain this chart / why is X low / what does this SQL do" from the previous result, no new query."""
+    d = _deps(config)
+    prev = next(t for t in reversed(state.history) if t.rows)
+    from app.schemas.agents import ColumnInfo  # local: only needed here
+
+    result = QueryResult(columns=[ColumnInfo(name=k, kind=infer_kind([r.get(k) for r in prev.rows]))
+                                  for k in prev.rows[0]],
+                         rows=prev.rows, row_count=prev.row_count or len(prev.rows))
+    facts = compute_facts(result)
+    shown = min(len(prev.rows), 30)
+    user = prompts.FOLLOW_UP_USER.format(
+        question=prev.question, sql=prev.sql, chart=json.dumps(prev.chart) if prev.chart else "none",
+        summary=prev.answer or "", facts=facts.render(), shown=shown, row_count=result.row_count,
+        rows="\n".join(json.dumps(r, default=str) for r in prev.rows[:shown]), new_question=state.question)
     start = time.perf_counter()
     try:
-        report, usage = d.llm.invoke(agent="insight", schema=InsightReport,
-                                     system=prompts.INSIGHT_SYSTEM, user=user)
-        d.tracker.record(node="insight_agent", agent="insight", status="ok", latency_ms=_ms(start), usage=usage,
-                         input={"user_prompt": user}, output=report)
+        ans, usage = d.llm.invoke(agent="insight", schema=FollowUpAnswer, system=prompts.FOLLOW_UP_SYSTEM, user=user)
     except LLMError as e:
-        report = InsightReport(
-            summary=f"The query returned {result.row_count} row(s). Automatic insights are unavailable right now."
-        )
-        d.tracker.record(node="insight_agent", agent="insight", model=d.llm.describe("insight"), status="error",
+        d.tracker.record(node="explain_previous", agent="insight", model=d.llm.describe("insight"), status="error",
                          latency_ms=_ms(start), input={"user_prompt": user}, error=str(e))
-    return {"insights": report}
+        return {"reply": f"I couldn't answer that right now: {e}"}
+    check = check_numbers(ans.answer, numbers_in_rows(prev.rows) + facts.numbers, f"{prev.question}\n{prev.sql}")
+    d.tracker.record(node="explain_previous", agent="insight", status="ok", latency_ms=_ms(start), usage=usage,
+                     input={"user_prompt": user},
+                     output={**ans.model_dump(), "numbers_checked": check.checked,
+                             "unverified_numbers": check.unverified})
+    reply = ans.answer
+    if check.unverified:
+        reply += f"\n\n(Note: I couldn't verify these numbers against the data: {', '.join(check.unverified)}.)"
+    return {"reply": reply}
 
 
 # --------------------------------------------------------------------------- finalize
@@ -307,9 +542,18 @@ def insight_agent(state: AgentState, config: RunnableConfig) -> dict[str, Any]:
 
 def finalize(state: AgentState, config: RunnableConfig) -> dict[str, Any]:
     d = _deps(config)
-    if state.intent and state.intent != "data_question":
+    explained = state.intent == "about_previous_result" and state.result is None and state.attempts == 0
+    if state.intent in ("small_talk", "out_of_scope", "change_denied") or explained:
         status = "answered"
         text = state.reply or "I can answer questions about the supply chain data."
+    elif state.intent == "needs_clarification":
+        status = "clarification"
+        text = state.reply or "Could you tell me a bit more about what you need?"
+    elif state.change is not None:
+        status = "pending_change"
+        n = state.change.affected_rows
+        text = (f"I prepared this {state.change.operation} on {state.change.table} ({n} row{'s' if n != 1 else ''}). "
+                "Nothing has changed yet: an admin has to approve it first.")
     elif state.result is not None:
         status = "success"
         text = state.insights.summary if state.insights else f"Returned {state.result.row_count} rows."
@@ -317,6 +561,8 @@ def finalize(state: AgentState, config: RunnableConfig) -> dict[str, Any]:
         status = "failed"
         if state.error_stage == "llm":
             text = f"The language model is not available: {state.error}"
+        elif state.intent == "data_change":
+            text = f"I couldn't prepare that change, so nothing was requested. {state.error}"
         else:
             text = (f"Sorry, I couldn't produce a working query after {state.attempts} attempt(s). "
                     f"Last error: {state.error}")

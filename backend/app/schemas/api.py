@@ -3,12 +3,14 @@
 from __future__ import annotations
 
 import uuid
-from datetime import datetime
-from typing import Any, Literal
+from datetime import date, datetime
+from typing import Any, Literal, Self
 
 from pydantic import BaseModel, ConfigDict, Field
 
+from app.db.models import ChangeRequest
 from app.schemas.agents import ChartSpec, ColumnInfo, InsightReport
+from app.services.metadata import load_catalog
 
 
 class ORMModel(BaseModel):
@@ -18,16 +20,116 @@ class ORMModel(BaseModel):
 # ---------- users ----------
 
 
-class LoginRequest(BaseModel):
+MIN_PASSWORD = 8
+RoleName = Literal["viewer", "editor", "admin"]
+
+
+class Credentials(BaseModel):
     username: str = Field(min_length=2, max_length=64, pattern=r"^[A-Za-z0-9_.\-]+$")
+    password: str = Field(min_length=1, max_length=128)
+
+
+class SignupRequest(Credentials):
+    password: str = Field(min_length=MIN_PASSWORD, max_length=128)
     display_name: str | None = Field(default=None, max_length=128)
+
+
+class PasswordChange(BaseModel):
+    current_password: str = Field(min_length=1, max_length=128)
+    new_password: str = Field(min_length=MIN_PASSWORD, max_length=128)
+
+
+class RoleUpdate(BaseModel):
+    role: RoleName
 
 
 class UserOut(ORMModel):
     id: uuid.UUID
     username: str
     display_name: str | None
+    role: RoleName
     created_at: datetime
+    last_seen_at: datetime | None = None
+
+
+class AuthOut(BaseModel):
+    token: str
+    expires_at: datetime
+    user: UserOut
+
+
+# ---------- data changes ----------
+
+
+def _table_columns(c: ChangeRequest) -> list[str]:
+    known = next(([col.name for col in t.columns] for t in load_catalog().tables if t.name == c.target_table), [])
+    present = {k for r in [*c.before_rows, *c.after_rows] for k in r}
+    return [k for k in known if k in present] + sorted(present - set(known))
+
+
+class ChangeOut(BaseModel):
+    """A change request as shown in lists and in the chat."""
+
+    id: uuid.UUID
+    request_text: str
+    explanation: str | None
+    operation: str
+    target_table: str
+    columns: list[str]  # table order (JSON columns do not keep it)
+    sql: str
+    revision: int
+    edited: bool  # a reviewer changed the SQL the agent wrote
+    affected_rows: int
+    before_rows: list[dict[str, Any]]
+    after_rows: list[dict[str, Any]]
+    status: str
+    error: str | None
+    requested_by: uuid.UUID
+    requested_by_name: str
+    created_at: datetime
+    updated_at: datetime
+
+    @classmethod
+    def from_change(cls, c: ChangeRequest) -> Self:
+        return cls(
+            id=c.id, request_text=c.request_text, explanation=c.explanation, operation=c.operation,
+            target_table=c.target_table, columns=_table_columns(c),
+            sql=c.sql, revision=c.revision, edited=c.sql != c.original_sql,
+            affected_rows=c.affected_rows, before_rows=c.before_rows, after_rows=c.after_rows, status=c.status,
+            error=c.error, requested_by=c.requested_by, requested_by_name=c.requester.username,
+            created_at=c.created_at, updated_at=c.updated_at)
+
+
+class ChangeEventOut(BaseModel):
+    actor: str
+    action: str
+    note: str | None
+    sql: str | None
+    created_at: datetime
+
+
+class ChangeDetail(ChangeOut):
+    original_sql: str
+    events: list[ChangeEventOut]
+
+    @classmethod
+    def from_change(cls, c: ChangeRequest) -> Self:
+        return cls(**ChangeOut.from_change(c).model_dump(), original_sql=c.original_sql,
+                   events=[ChangeEventOut(actor=e.actor.username, action=e.action, note=e.note, sql=e.sql,
+                                          created_at=e.created_at) for e in c.events])
+
+
+class ChangeEdit(BaseModel):
+    sql: str = Field(min_length=1, max_length=20_000)
+    revision: int
+
+
+class ReviewNote(BaseModel):
+    note: str | None = Field(default=None, max_length=2000)
+
+
+class ApproveIn(ReviewNote):
+    revision: int = Field(description="The version you reviewed. Refused if the request has changed since.")
 
 
 # ---------- sessions & messages ----------
@@ -71,6 +173,7 @@ class RunResult(BaseModel):
     latency_ms: int | None = None
     sql_attempts: int = 0
     feedback: FeedbackOut | None = None
+    change: ChangeOut | None = None
 
 
 class MessageOut(ORMModel):
@@ -216,4 +319,6 @@ class HealthOut(BaseModel):
     llm: bool
     agents: list[AgentModelOut] = Field(default_factory=list)
     models_missing: list[str] = Field(default_factory=list, description="Human-readable LLM setup problems")
+    data_as_of: date | None = Field(default=None, description="Day that relative dates count from; null = today")
+    changes_enabled: bool = False
     schema_context_mode: str

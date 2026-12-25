@@ -3,29 +3,35 @@
 from __future__ import annotations
 
 import logging
+import queue
+import threading
 import time
 import uuid
 from collections.abc import Iterator
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from typing import Any
 
-from sqlalchemy import select
+from sqlalchemy import select, update
 
 from app.config import get_settings
 from app.datasources import get_datasource
+from app.datasources.change_writer import get_change_writer
 from app.db.app_db import session_scope
-from app.db.models import ChatSession, Feedback, Message, QueryRun
+from app.db.models import ChangeRequest, ChatSession, Feedback, Message, QueryRun
 from app.graph.builder import NODE_LABELS, get_graph
 from app.graph.state import AgentDeps, AgentState, HistoryTurn
 from app.llm import get_agent_llm
-from app.schemas.agents import ChartSpec, InsightReport, QueryResult
-from app.schemas.api import FeedbackOut, MessageOut, RunResult, StreamEvent
+from app.schemas.agents import ChangeProposal, ChartSpec, InsightReport, QueryResult
+from app.schemas.api import ChangeOut, FeedbackOut, MessageOut, RunResult, StreamEvent
+from app.services.change_requests import save_proposal
 from app.services.metadata import get_schema_provider
-from app.services.tracker import RunTracker
+from app.services.reference_date import get_as_of
+from app.services.run_tracker import RunTracker
 
 log = logging.getLogger(__name__)
 
 PREVIEW_ROWS = 500
+HISTORY_STATUSES = ("success", "clarification", "pending_change")
 
 
 class ChatError(Exception):
@@ -38,7 +44,8 @@ class ChatError(Exception):
 # --------------------------------------------------------------------------- serialization
 
 
-def run_to_result(run: QueryRun, feedback: Feedback | None = None) -> RunResult:
+def run_to_result(run: QueryRun, feedback: Feedback | None = None,
+                  change: ChangeRequest | None = None) -> RunResult:
     return RunResult(
         run_id=run.id,
         status=run.status,
@@ -53,16 +60,18 @@ def run_to_result(run: QueryRun, feedback: Feedback | None = None) -> RunResult:
         latency_ms=run.latency_ms,
         sql_attempts=run.sql_attempts,
         feedback=FeedbackOut.model_validate(feedback) if feedback else None,
+        change=ChangeOut.from_change(change) if change else None,
     )
 
 
-def message_to_out(msg: Message, run: QueryRun | None, feedback: Feedback | None = None) -> MessageOut:
+def message_to_out(msg: Message, run: QueryRun | None, feedback: Feedback | None = None,
+                   change: ChangeRequest | None = None) -> MessageOut:
     return MessageOut(
         id=msg.id,
         role=msg.role,  # type: ignore[arg-type]
         content=msg.content,
         created_at=msg.created_at,
-        result=run_to_result(run, feedback) if run is not None else None,
+        result=run_to_result(run, feedback, change) if run is not None else None,
     )
 
 
@@ -100,7 +109,43 @@ def _sse_progress(node: str, update: dict[str, Any], state: dict[str, Any]) -> S
     return StreamEvent(type="progress", node=node, label=NODE_LABELS.get(node, node), data=data or None)
 
 
-def run_chat_turn(user_id: uuid.UUID, question: str, session_id: uuid.UUID | None) -> Iterator[StreamEvent]:
+def run_chat_turn(user_id: uuid.UUID, question: str, session_id: uuid.UUID | None,
+                  role: str = "viewer") -> Iterator[StreamEvent]:
+    """Stream one turn. The work runs in its own thread, so it finishes and is saved even if the user closes the tab
+    and nobody reads the events any more."""
+    turn = _chat_turn(user_id, question, session_id, role)
+    yield next(turn)  # saves the question; ownership errors are raised here
+
+    events: queue.Queue[StreamEvent | Exception | None] = queue.Queue()
+
+    def work() -> None:
+        try:
+            for event in turn:
+                events.put(event)
+        except Exception as e:  # noqa: BLE001 - handed to the reader below
+            log.exception("Chat turn failed")
+            events.put(e)
+        finally:
+            events.put(None)
+
+    threading.Thread(target=work, name="chat-turn", daemon=True).start()
+    while (event := events.get()) is not None:
+        if isinstance(event, Exception):
+            raise event
+        yield event
+
+
+def close_abandoned_runs(older_than: timedelta = timedelta(hours=1)) -> int:
+    """Runs still marked "running" long after they started belong to a server that was stopped: mark them failed."""
+    with session_scope() as db:
+        return db.execute(
+            update(QueryRun)
+            .where(QueryRun.status == "running", QueryRun.started_at < datetime.now(UTC) - older_than)
+            .values(status="failed", error="The server stopped before this answer was finished.")
+        ).rowcount
+
+
+def _chat_turn(user_id: uuid.UUID, question: str, session_id: uuid.UUID | None, role: str) -> Iterator[StreamEvent]:
     settings = get_settings()
     question = question.strip()
 
@@ -119,11 +164,14 @@ def run_chat_turn(user_id: uuid.UUID, question: str, session_id: uuid.UUID | Non
 
         previous = db.scalars(
             select(QueryRun)
-            .where(QueryRun.session_id == chat.id, QueryRun.status == "success")
+            .where(QueryRun.session_id == chat.id, QueryRun.status.in_(HISTORY_STATUSES))
             .order_by(QueryRun.started_at.desc())
             .limit(settings.history_turns)
         ).all()
-        history = [HistoryTurn(question=r.question, sql=r.final_sql, answer=r.answer_text) for r in reversed(previous)]
+        history = [HistoryTurn(question=r.question, sql=r.final_sql, answer=r.answer_text,
+                               rows=(r.result_preview or [])[:50], row_count=r.row_count, chart=r.chart_spec,
+                               asked_clarification=r.status == "clarification")
+                   for r in reversed(previous)]
 
         user_msg = Message(session_id=chat.id, role="user", content=question)
         run = QueryRun(user_id=user_id, session_id=chat.id, question=question, status="running",
@@ -140,22 +188,24 @@ def run_chat_turn(user_id: uuid.UUID, question: str, session_id: uuid.UUID | Non
 
     # 2) run the agent graph, streaming node updates
     tracker = RunTracker(run_id)
-    deps = AgentDeps(llm=get_agent_llm(), datasource=get_datasource(), tracker=tracker,
-                     schema_provider=get_schema_provider(), settings=settings)
     state: dict[str, Any] = AgentState(run_id=str(run_id), question=question, history=history).model_dump()
     started = time.perf_counter()
     crash: str | None = None
     try:
+        datasource = get_datasource()
+        deps = AgentDeps(llm=get_agent_llm(), datasource=datasource, tracker=tracker,
+                         schema_provider=get_schema_provider(), settings=settings,
+                         as_of=get_as_of(settings, datasource), user_role=role, change_writer=get_change_writer())
         for chunk in get_graph().stream(
             AgentState(run_id=str(run_id), question=question, history=history),
             config={"configurable": {"deps": deps}, "recursion_limit": 40},
             stream_mode="updates",
         ):
-            for node, update in chunk.items():
-                if not update:
+            for node, changes in chunk.items():
+                if not changes:
                     continue
-                state.update(update)
-                yield _sse_progress(node, update, state)
+                state.update(changes)
+                yield _sse_progress(node, changes, state)
     except Exception as e:  # unexpected failure inside the graph
         log.exception("Agent graph crashed for run %s", run_id)
         crash = f"Internal error: {e}"
@@ -165,6 +215,7 @@ def run_chat_turn(user_id: uuid.UUID, question: str, session_id: uuid.UUID | Non
     result: QueryResult | None = state.get("result")
     chart: ChartSpec | None = state.get("chart")
     insights: InsightReport | None = state.get("insights")
+    proposal: ChangeProposal | None = state.get("change")
     status = "failed" if crash else state.get("status", "failed")
     if status == "running":
         status = "failed"
@@ -177,7 +228,7 @@ def run_chat_turn(user_id: uuid.UUID, question: str, session_id: uuid.UUID | Non
         run.intent = state.get("intent")
         run.schema_context_mode = state.get("schema_mode") or run.schema_context_mode
         run.schema_context_chars = len(state["schema_context"]) if state.get("schema_context") else None
-        run.final_sql = state.get("validated_sql") or state.get("candidate_sql")
+        run.final_sql = proposal.sql if proposal else state.get("validated_sql") or state.get("candidate_sql")
         run.sql_attempts = state.get("attempts", 0)
         run.row_count = result.row_count if result else None
         run.result_columns = [c.model_dump() for c in result.columns] if result else None
@@ -197,7 +248,11 @@ def run_chat_turn(user_id: uuid.UUID, question: str, session_id: uuid.UUID | Non
         if chat is not None:
             chat.updated_at = datetime.now(UTC)
         db.flush()
+        change = None
+        if proposal is not None and status == "pending_change":
+            change = save_proposal(db, proposal, run_id=run_id, user_id=user_id,
+                                   request_text=state.get("standalone_question") or question)
         db.refresh(assistant)
-        out = message_to_out(assistant, run)
+        out = message_to_out(assistant, run, change=change)
 
     yield StreamEvent(type="final", data={**ids, "assistant_message": out.model_dump(mode="json")})

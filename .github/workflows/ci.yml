@@ -35,6 +35,51 @@ jobs:
       - name: Tests (no database or LLM needed)
         run: uv run pytest -q
 
+  approvals:
+    name: Login and approval flow (real PostgreSQL)
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: backend
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_PASSWORD: ci
+        ports: ["5432:5432"]
+        options: --health-cmd pg_isready --health-interval 3s --health-retries 20
+    env:
+      TEST_APP_DATABASE_URL: postgresql+psycopg://app_user:ci@localhost:5432/analytics_app
+      TEST_DOMAIN_ADMIN_URL: postgresql+psycopg://sc_admin:ci@localhost:5432/supply_chain
+      TEST_DOMAIN_READONLY_URL: postgresql+psycopg://sc_reader:ci@localhost:5432/supply_chain
+      TEST_DOMAIN_WRITE_URL: postgresql+psycopg://sc_writer:ci@localhost:5432/supply_chain
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v6
+        with:
+          python-version: "3.13"
+          enable-cache: true
+          cache-dependency-glob: backend/uv.lock
+      - run: uv sync --locked --no-group notebook
+      - name: Create roles and databases
+        env:
+          PGPASSWORD: ci
+        run: |
+          for role in sc_admin sc_reader sc_writer app_user; do
+            psql -h localhost -U postgres -c "CREATE ROLE $role LOGIN PASSWORD 'ci'"
+          done
+          psql -h localhost -U postgres -c "CREATE DATABASE supply_chain OWNER sc_admin"
+          psql -h localhost -U postgres -c "CREATE DATABASE analytics_app OWNER app_user"
+      - name: Load the dataset
+        env:
+          DOMAIN_ADMIN_URL: ${{ env.TEST_DOMAIN_ADMIN_URL }}
+          DOMAIN_READONLY_URL: ${{ env.TEST_DOMAIN_READONLY_URL }}
+          DOMAIN_WRITE_URL: ${{ env.TEST_DOMAIN_WRITE_URL }}
+        run: |
+          uv run python scripts/generate_data.py
+          uv run python scripts/load_domain_data.py
+      - run: uv run pytest -q tests/test_approval_workflow.py
+
   frontend:
     name: Frontend (type-check + build)
     runs-on: ubuntu-latest
@@ -52,3 +97,23 @@ jobs:
 
       - run: npm ci
       - run: npm run build
+
+  docker:
+    name: Docker images (build only)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build backend image
+        run: docker build -t nl2sql-backend ./backend
+      - name: Build frontend image
+        run: docker build -t nl2sql-frontend ./frontend
+      - name: Check the nginx config renders and is valid
+        run: |
+          docker run --rm -e BACKEND_URL=http://example.com nl2sql-frontend \
+            sh -c '/docker-entrypoint.d/20-envsubst-on-templates.sh && nginx -t'
+      - name: Check the backend image starts
+        run: |
+          docker run -d --name be -p 8000:8000 nl2sql-backend
+          for i in $(seq 1 20); do curl -fsS localhost:8000/docs >/dev/null && break; sleep 1; done
+          curl -fsS localhost:8000/docs >/dev/null && echo "backend is up"
+          docker logs be | tail -20

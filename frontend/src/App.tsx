@@ -1,15 +1,17 @@
 import { useCallback, useEffect, useState } from "react";
-import { api, getStoredUser, storeUser } from "./api";
+import { api, getStoredAuth, onSessionExpired, storeAuth } from "./api";
+import AccountView from "./components/AccountView";
 import AnalyticsView from "./components/AnalyticsView";
+import ChangesView from "./components/ChangesView";
 import ChatView from "./components/ChatView";
 import Login from "./components/Login";
-import Sidebar from "./components/Sidebar";
-import type { Health, Session, User } from "./types";
-
-type View = "chat" | "analytics";
+import Sidebar, { type View } from "./components/Sidebar";
+import type { Auth, Health, Session, User } from "./types";
 
 export default function App() {
-  const [user, setUser] = useState<User | null>(getStoredUser());
+  const [user, setUser] = useState<User | null>(getStoredAuth()?.user ?? null);
+  const [notice, setNotice] = useState<string | null>(null);
+  const [pendingChanges, setPendingChanges] = useState(0);
   const [sessions, setSessions] = useState<Session[]>([]);
   const [activeId, setActiveId] = useState<string | null>(null);
   const [view, setView] = useState<View>("chat");
@@ -18,32 +20,49 @@ export default function App() {
   const refreshSessions = useCallback(async () => {
     try {
       setSessions(await api.listSessions());
-    } catch (e) {
-      if (String(e).startsWith("Error: 401")) logout();
+    } catch {
+      /* an expired login is handled by onSessionExpired; otherwise keep the current list */
     }
   }, []);
 
+  const refreshPending = useCallback(() => {
+    api.listChanges("pending").then((c) => setPendingChanges(c.length)).catch(() => undefined);
+  }, []);
+
   useEffect(() => {
-    if (!user) return;
+    onSessionExpired(() => {
+      logout();
+      setNotice("Your login has expired. Please log in again.");
+    });
+  }, []);
+
+  const userId = user?.id;
+  useEffect(() => {
+    if (!userId) return;
     refreshSessions();
+    refreshPending();
+    api.whoami().then(setUser).catch(() => undefined); // picks up a role changed since the last login
     api.health().then(setHealth).catch(() => setHealth(null));
-  }, [user, refreshSessions]);
+  }, [userId, refreshSessions, refreshPending]);
+
+  function signIn(auth: Auth) {
+    storeAuth(auth);
+    setNotice(null);
+    setUser(auth.user);
+  }
 
   function logout() {
-    storeUser(null);
+    storeAuth(null);
     setUser(null);
+    setView("chat");
+    setPendingChanges(0);
     setSessions([]);
     setActiveId(null);
   }
 
   if (!user) {
     return (
-      <Login
-        onLogin={(u) => {
-          storeUser(u);
-          setUser(u);
-        }}
-      />
+      <Login onLogin={signIn} notice={notice} />
     );
   }
 
@@ -72,21 +91,32 @@ export default function App() {
           if (id === activeId) setActiveId(null);
           refreshSessions();
         }}
-        onShowAnalytics={() => setView("analytics")}
+        pendingChanges={pendingChanges}
+        onShow={setView}
         onLogout={logout}
       />
       <main className="main">
         {view === "analytics" ? (
           <AnalyticsView />
+        ) : view === "changes" ? (
+          <ChangesView user={user} enabled={health?.changes_enabled ?? true} onReviewed={refreshPending} />
+        ) : view === "account" ? (
+          <AccountView user={user} onAuth={signIn} />
         ) : (
           <ChatView
+            user={user}
+            health={health}
             key={activeId ?? "new"}
             sessionId={activeId}
             onSessionCreated={(id) => {
               setActiveId(id);
               refreshSessions();
+              refreshPending();
             }}
-            onTurnFinished={refreshSessions}
+            onTurnFinished={() => {
+              refreshSessions();
+              refreshPending();
+            }}
           />
         )}
       </main>

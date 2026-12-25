@@ -1,0 +1,72 @@
+# Held-out questions: written after the retrieval rules were tuned on questions.yaml, and never used for tuning.
+# Use them to check that the retrieval generalises:  uv run python scripts/evaluate_retrieval.py --set holdout
+questions:
+  - id: h01
+    question: Which suppliers have the longest lead times?
+    sql: SELECT supplier_name, lead_time_days FROM suppliers ORDER BY lead_time_days DESC LIMIT 10
+  - id: h02
+    question: Monthly number of invoices in 2025
+    sql: |
+      SELECT DATE_TRUNC('month', invoice_date)::date AS month, COUNT(*) AS invoices FROM invoices
+      WHERE invoice_date >= '2025-01-01' AND invoice_date < '2026-01-01' GROUP BY 1 ORDER BY 1
+  - id: h03
+    question: Total quantity on hand by product category
+    sql: |
+      SELECT p.category, SUM(inv.quantity_on_hand) AS on_hand
+      FROM inventory inv JOIN products p ON inv.product_id = p.product_id GROUP BY p.category
+  - id: h04
+    question: Average credit limit by customer segment
+    sql: SELECT segment, ROUND(AVG(credit_limit), 2) AS avg_credit_limit FROM customers GROUP BY segment
+  - id: h05
+    question: Which customers in the West region spent the most last year?
+    sql: |
+      SELECT c.customer_name, ROUND(SUM(i.subtotal), 2) AS spend
+      FROM customers c JOIN invoices i ON i.customer_id = c.customer_id
+      WHERE c.region = 'West' AND i.status <> 'Cancelled'
+        AND i.invoice_date >= DATE_TRUNC('year', CURRENT_DATE) - INTERVAL '1 year'
+        AND i.invoice_date < DATE_TRUNC('year', CURRENT_DATE)
+      GROUP BY c.customer_name ORDER BY spend DESC LIMIT 10
+  - id: h06
+    question: Share of shipments sent by Air from each warehouse
+    sql: |
+      SELECT w.warehouse_name, ROUND(100.0 * COUNT(*) FILTER (WHERE s.shipping_mode = 'Air') / COUNT(*), 2) AS air_pct
+      FROM shipments s JOIN warehouses w ON s.warehouse_id = w.warehouse_id GROUP BY w.warehouse_name
+  - id: h07
+    question: Average discount given per invoice by payment method
+    sql: SELECT payment_method, ROUND(AVG(discount_amount), 2) AS avg_discount FROM invoices GROUP BY payment_method
+  - id: h08
+    question: How many products does each supplier provide?
+    sql: |
+      SELECT s.supplier_name, COUNT(p.product_id) AS products
+      FROM suppliers s JOIN products p ON p.supplier_id = s.supplier_id GROUP BY s.supplier_name
+  - id: h09
+    question: Which states have the most customers?
+    sql: SELECT state, COUNT(*) AS customers FROM customers GROUP BY state ORDER BY customers DESC LIMIT 10
+  - id: h10
+    question: Total freight cost of shipments that contained Electronics products
+    sql: |
+      SELECT ROUND(SUM(s.freight_cost), 2) AS freight
+      FROM shipments s WHERE s.invoice_id IN (
+        SELECT il.invoice_id FROM invoice_lines il JOIN products p ON il.product_id = p.product_id
+        WHERE p.category = 'Electronics')
+  - id: h11
+    question: Average safety stock by warehouse region
+    sql: |
+      SELECT w.region, ROUND(AVG(inv.safety_stock), 1) AS avg_safety_stock
+      FROM inventory inv JOIN warehouses w ON inv.warehouse_id = w.warehouse_id GROUP BY w.region
+  - id: h12
+    question: Count of paid versus unpaid invoices in 2026
+    sql: |
+      SELECT status, COUNT(*) AS invoices FROM invoices
+      WHERE status IN ('Paid', 'Unpaid') AND invoice_date >= '2026-01-01' GROUP BY status
+  - id: h13
+    question: Which products have never been sold?
+    sql: |
+      SELECT p.product_name FROM products p
+      WHERE NOT EXISTS (SELECT 1 FROM invoice_lines il WHERE il.product_id = p.product_id)
+  - id: h14
+    question: Monthly revenue from Wholesale customers
+    sql: |
+      SELECT DATE_TRUNC('month', i.invoice_date)::date AS month, ROUND(SUM(i.subtotal), 2) AS revenue
+      FROM invoices i JOIN customers c ON i.customer_id = c.customer_id
+      WHERE c.segment = 'Wholesale' AND i.status <> 'Cancelled' GROUP BY 1 ORDER BY 1

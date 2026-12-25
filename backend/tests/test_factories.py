@@ -17,7 +17,7 @@ from app.datasources.sqlalchemy_source import (
 )
 from app.llm.base import LLMError
 from app.llm.factory import PROVIDERS, AgentModelRouter, create_llm_client
-from app.schemas.agents import ChartSpec, InsightReport, IntentDecision, SQLGeneration
+from app.schemas.agents import ChartSpec, InsightDraft, IntentDecision, SQLGeneration
 from app.services.sql_validator import validate_sql
 from tests.test_graph import FakeLLM, run
 
@@ -149,7 +149,7 @@ def test_graph_end_to_end_on_sqlite(sqlite_db):
             "SELECT carrier, ROUND(100.0 * AVG(CASE WHEN delivered_date <= promised_date THEN 1 ELSE 0 END), 1) "
             "AS on_time_pct FROM shipments GROUP BY carrier ORDER BY on_time_pct"))],
         ChartSpec: [LLMError("skip")],  # agents fall back gracefully
-        InsightReport: [LLMError("skip")],
+        InsightDraft: [LLMError("skip")],
     })
     sqlite_db.max_rows = 100
     final, _ = run(llm, None, datasource=sqlite_db)
@@ -158,3 +158,10 @@ def test_graph_end_to_end_on_sqlite(sqlite_db):
                                     {"carrier": "SwiftFreight", "on_time_pct": 100.0}]
     sql_system = llm.systems[1]
     assert "SQLite" in sql_system and "julianday" in sql_system and "unqualified table names" in sql_system
+
+
+def test_ollama_answers_have_a_length_limit():
+    from app.llm.providers import OllamaClient
+
+    model = OllamaClient(Settings(ollama_max_tokens=500, ollama_think="off")).build_chat_model("qwen2.5:3b")
+    assert model.num_predict == 500  # without it, a model that repeats itself never stops

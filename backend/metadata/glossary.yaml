@@ -6,6 +6,12 @@ terms:
     sql_hint: "SUM(invoices.subtotal) WHERE invoices.status <> 'Cancelled' (use total_amount only if tax should be included). For product/category revenue use SUM(invoice_lines.line_total)."
     tables: [invoices, invoice_lines]
 
+  - term: Units Sold
+    synonyms: [units, quantity sold, sales volume, volume, sell, sold]
+    definition: Number of product units sold on invoices.
+    sql_hint: "SUM(invoice_lines.quantity), excluding lines of cancelled invoices (join invoices, status <> 'Cancelled')"
+    tables: [invoice_lines]
+
   - term: Gross Margin
     synonyms: [profit, margin, gross profit]
     definition: Net sales minus cost of goods sold.
@@ -57,7 +63,7 @@ terms:
   - term: Stockout
     synonyms: [out of stock, OOS]
     definition: A product with zero units on hand at a warehouse.
-    sql_hint: "inventory.quantity_on_hand = 0 (use the latest snapshot_date)"
+    sql_hint: "inventory.quantity_on_hand = 0 AND inventory.snapshot_date = (SELECT MAX(snapshot_date) FROM inventory). Never compare snapshot_date with CURRENT_DATE."
     tables: [inventory]
 
   - term: Below Reorder Point
@@ -79,7 +85,7 @@ terms:
     tables: [inventory, warehouses]
 
   - term: Overdue Invoice
-    synonyms: [past due, late payment, outstanding overdue]
+    synonyms: [overdue, past due, late payment, outstanding overdue]
     definition: An invoice not fully paid whose due date has passed.
     sql_hint: "invoices.status IN ('Overdue', 'Partially Paid') AND due_date < CURRENT_DATE"
     tables: [invoices]

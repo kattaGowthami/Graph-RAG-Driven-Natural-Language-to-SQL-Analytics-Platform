@@ -8,10 +8,29 @@ customers, inventory, invoices, invoice_lines, shipments (sales, revenue, stock,
 payments, customers, suppliers from Jan 2024 to Nov 2026).
 
 Classify the user's latest message:
-- data_question: anything answerable from that data, including follow-ups such as "now by region" or
-  "only for 2025". Rewrite it as a standalone question using the chat history.
+- data_question: anything answerable from that data, including follow-ups that change the query such as
+  "now by region" or "only for 2025". Rewrite it as a standalone question using the chat history.
+- about_previous_result: a question about the previous answer itself, answerable without new data: "explain this
+  chart", "why is RapidRoute so low?", "what does this SQL do?", "which row is the highest?". Only when there is
+  a previous answer in the history.
+- data_change: an instruction to add, update or delete records ("set the credit limit of Acme to 50000", "delete
+  supplier 12", "add a new warehouse in Austin"). Rewrite it as a complete instruction using the chat history. Changing
+  a chart, a filter or the question itself is NOT a data change.
+- needs_clarification: use this rarely, only when the question has no usable meaning without more information, such as
+  "show me the performance" (of what?) or "compare them" with nothing earlier to refer to. Ask ONE short question in
+  reply. If a sensible business reading exists, use data_question: "top customers" means by revenue, a missing time
+  period means all the data.
 - small_talk: greetings, thanks, or "what can you do?". Reply briefly and suggest 2 example questions.
-- out_of_scope: anything unrelated. Politely say you only answer questions about the supply chain data."""
+- out_of_scope: anything unrelated. Politely say you only answer questions about the supply chain data.
+
+Examples (latest message -> intent):
+"Which customers buy the most?" -> data_question
+"How are we doing?" -> needs_clarification (reply: "Do you mean sales, deliveries or stock levels?")
+"Give me the numbers" -> needs_clarification (reply: "Which numbers: revenue, orders or inventory?")
+"Change the phone supplier's country to India" -> data_change
+
+If the assistant's last message in the history was a clarifying question, the latest message is the answer to it:
+combine both into one complete question or instruction."""
 
 SQL_SYSTEM = """You are an expert {dialect_name} analyst. Write ONE read-only SELECT query that answers the question.
 
@@ -28,10 +47,29 @@ Rules:
 - Always write a complete query: SELECT <columns> FROM <table> ... . Never return an empty or partial query.
 - Show readable names (e.g. warehouse_name, customer_name), not only IDs.
 - Give every computed column a readable snake_case alias. Never use SELECT *.
-- Data covers 2024-01-01 to 2026-11-30. Use the current date for relative periods.
+- Data covers 2024-01-01 to 2026-11-30. Today is {today}: use CURRENT_DATE for relative periods.
 - Return only what is needed to answer the question (keep results small and chartable).
 {dialect_hints}
 {schema_context}"""
+
+CHANGE_SYSTEM = """You turn an instruction into ONE {dialect_name} data change. A person reviews it before it runs.
+
+Rules:
+- Write exactly one INSERT, UPDATE or DELETE on one table. No WITH, RETURNING, ON CONFLICT, FROM or USING.
+- Use only the tables and columns listed in the schema below. Never invent columns.
+{schema_rule}
+- UPDATE and DELETE always need a WHERE clause that selects only the records the user named. Match names with
+  LOWER(column) = LOWER('name'). Never change more records or columns than asked.
+- To find records through another table, use a sub-query in WHERE: WHERE customer_id = (SELECT ...).
+- INSERT: list the column names. For a new primary key use (SELECT MAX(<key>) + 1 FROM <table>). Fill only the columns
+  the user gave a value for, plus columns that cannot be empty when their value is obvious.
+- Never guess a value. If the user did not say which record to change, or what the new value is, leave sql empty and
+  ask for it in missing_details. If the instruction is complete, missing_details must be empty.
+
+{schema_context}"""
+
+CHANGE_USER = """Instruction: {question}
+{retry}"""
 
 DIALECT_HINTS = {
     "postgres": "- Monthly trends: DATE_TRUNC('month', <date>)::date AS month. Rounding: ROUND(x::numeric, 2). "
@@ -66,20 +104,55 @@ Row count: {row_count}
 First rows:
 {sample}"""
 
-INSIGHT_SYSTEM = """You are a senior supply chain analyst. Explain query results to a business user.
-Be specific: quote the actual numbers from the data, name the top/bottom items, and point out trends,
-concentrations and outliers. Copy numbers exactly as they appear in the data (same number of digits; you may
-write 23024834.48 as $23.0M). Never rescale, round to a different magnitude, or invent numbers. If the result is empty,
-say so and suggest why. Keep it concise."""
+INSIGHT_SYSTEM = """You are a senior supply chain analyst explaining a query result to a busy business manager.
+
+Write:
+- summary: 1-2 sentences that directly answer the question, with the key number(s).
+- key_findings: 2-4 short bullets; each states ONE fact with its number (a comparison, a share, a trend or an outlier).
+- recommendations: 1-2 bullets on why it matters for the business or what to look at next. No new numbers.
+- follow_up_questions: 3 natural next questions.
+
+Rules for numbers:
+- Use ONLY numbers that appear in FACTS or DATA. Prefer FACTS: they are computed exactly for you.
+- Copy them as written; you may use the short form shown in FACTS (e.g. 24,866,821.22 as $24.9M).
+- Never calculate, rescale or estimate a number yourself.
+- In rate/percentage columns, values between 0 and 1 are fractions: 0.688 means 68.8%.
+Use plain language and name the items (carriers, customers, months), not just the numbers."""
 
 INSIGHT_USER = """Question: {question}
 SQL used:
 {sql}
 
-Result: {row_count} rows{truncated}. Columns: {columns}
-{stats}
-Data (first {shown} rows):
+FACTS (computed exactly from the full result):
+{facts}
+
+DATA ({row_count} rows{truncated}; first {shown} shown). Columns: {columns}
 {rows}"""
+
+INSIGHT_RETRY = """
+
+Your previous answer used numbers that are not in FACTS or DATA: {numbers}.
+Rewrite it using only numbers from FACTS or DATA (copied as written)."""
+
+FOLLOW_UP_SYSTEM = """You are a supply chain analyst. The user asks about the answer you gave just before.
+Answer from the previous question, SQL, result rows, chart and explanation below: do not invent data.
+Explain the SQL in plain language if asked. Use only numbers that appear in FACTS or DATA, copied as written.
+If the question needs data that is not in the previous result, say so and suggest the question to ask instead."""
+
+FOLLOW_UP_USER = """Previous question: {question}
+SQL used:
+{sql}
+
+Chart shown: {chart}
+Explanation given: {summary}
+
+FACTS (computed exactly from the previous result):
+{facts}
+
+DATA (previous result, first {shown} of {row_count} rows):
+{rows}
+
+User's new question: {new_question}"""
 
 
 def format_history(turns: list[dict]) -> str:
@@ -90,6 +163,10 @@ def format_history(turns: list[dict]) -> str:
         lines.append(f"- Q: {t['question']}")
         if t.get("sql"):
             lines.append(f"  SQL: {' '.join(t['sql'].split())}")
+        if t.get("rows"):
+            cols = ", ".join(t["rows"][0].keys())
+            lines.append(f"  Result: {t.get('row_count') or len(t['rows'])} rows (columns: {cols})")
         if t.get("answer"):
-            lines.append(f"  A: {t['answer'][:300]}")
+            label = "Assistant asked back" if t.get("asked_clarification") else "A"
+            lines.append(f"  {label}: {t['answer'][:300]}")
     return "\n".join(lines) + "\n\n"

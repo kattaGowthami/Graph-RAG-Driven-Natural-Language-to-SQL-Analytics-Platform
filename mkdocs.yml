@@ -9,11 +9,15 @@ edit_uri: edit/main/docs/
 
 nav:
   - Home: README.md
+  - Features: features.md
   - 1. Business overview: 01-business-overview.md
   - 2. How it works: 02-how-it-works.md
   - 3. Codebase guide: 03-codebase-guide.md
   - 4. Setup and commands: 04-setup-and-commands.md
   - 5. Configuration and models: 05-configuration-and-models.md
+  - 6. Docker and deployment: 06-deployment.md
+  - 7. Graph RAG: 07-graph-rag.md
+  - 8. Explanations you can trust: 08-explanations.md
 
 theme:
   name: material

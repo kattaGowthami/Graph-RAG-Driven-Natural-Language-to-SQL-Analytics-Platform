@@ -1,0 +1,198 @@
+# Evaluation set: questions with a hand-written correct ("gold") SQL query.
+# The tables and columns each question needs are derived from the gold SQL (scripts/evaluate_retrieval.py).
+# Every gold query is executed against the database by the eval script, so it is known to run.
+questions:
+  - id: q01
+    question: What was our monthly revenue trend in 2026?
+    sql: |
+      SELECT DATE_TRUNC('month', invoice_date)::date AS month, ROUND(SUM(subtotal), 2) AS revenue
+      FROM invoices WHERE status <> 'Cancelled' AND invoice_date >= '2026-01-01' GROUP BY 1 ORDER BY 1
+  - id: q02
+    question: Which carriers have the worst on-time delivery rate?
+    sql: |
+      SELECT carrier, ROUND(100 * AVG(CASE WHEN delivered_date <= promised_date THEN 1.0 ELSE 0 END), 2) AS on_time_pct
+      FROM shipments WHERE delivered_date IS NOT NULL GROUP BY carrier ORDER BY on_time_pct ASC
+  - id: q03
+    question: Top 10 customers by total invoice amount in 2025
+    sql: |
+      SELECT c.customer_name, ROUND(SUM(i.total_amount), 2) AS total
+      FROM invoices i JOIN customers c ON i.customer_id = c.customer_id
+      WHERE i.status <> 'Cancelled' AND i.invoice_date >= '2025-01-01' AND i.invoice_date < '2026-01-01'
+      GROUP BY c.customer_name ORDER BY total DESC LIMIT 10
+  - id: q04
+    question: How many out-of-stock items does each warehouse have?
+    sql: |
+      SELECT w.warehouse_name, COUNT(*) AS out_of_stock
+      FROM inventory inv JOIN warehouses w ON inv.warehouse_id = w.warehouse_id
+      WHERE inv.quantity_on_hand = 0 GROUP BY w.warehouse_name ORDER BY out_of_stock DESC
+  - id: q05
+    question: How much money is overdue, by customer segment?
+    sql: |
+      SELECT c.segment, ROUND(SUM(i.total_amount - i.paid_amount), 2) AS overdue_amount
+      FROM invoices i JOIN customers c ON i.customer_id = c.customer_id
+      WHERE i.status IN ('Overdue', 'Partially Paid') AND i.due_date < CURRENT_DATE GROUP BY c.segment
+  - id: q06
+    question: Gross margin by product category
+    sql: |
+      SELECT p.category, ROUND(SUM(il.line_total - il.quantity * p.unit_cost), 2) AS gross_margin
+      FROM invoice_lines il JOIN products p ON il.product_id = p.product_id
+      JOIN invoices i ON il.invoice_id = i.invoice_id
+      WHERE i.status <> 'Cancelled' GROUP BY p.category ORDER BY gross_margin DESC
+  - id: q07
+    question: Which suppliers have the highest rating?
+    sql: SELECT supplier_name, rating FROM suppliers ORDER BY rating DESC LIMIT 10
+  - id: q08
+    question: Average lead time by supplier country
+    sql: SELECT country, ROUND(AVG(lead_time_days), 1) AS avg_lead_time FROM suppliers GROUP BY country
+  - id: q09
+    question: Revenue by product category in 2025
+    sql: |
+      SELECT p.category, ROUND(SUM(il.line_total), 2) AS revenue
+      FROM invoice_lines il JOIN products p ON il.product_id = p.product_id
+      JOIN invoices i ON il.invoice_id = i.invoice_id
+      WHERE i.status <> 'Cancelled' AND i.invoice_date >= '2025-01-01' AND i.invoice_date < '2026-01-01'
+      GROUP BY p.category ORDER BY revenue DESC
+  - id: q10
+    question: Which products are below their reorder point?
+    sql: |
+      SELECT p.product_name, inv.warehouse_id, inv.quantity_on_hand - inv.quantity_reserved AS available
+      FROM inventory inv JOIN products p ON inv.product_id = p.product_id
+      WHERE inv.quantity_on_hand - inv.quantity_reserved <= inv.reorder_point
+  - id: q11
+    question: Total inventory value by warehouse
+    sql: |
+      SELECT w.warehouse_name, ROUND(SUM(inv.quantity_on_hand * p.unit_cost), 2) AS inventory_value
+      FROM inventory inv JOIN products p ON inv.product_id = p.product_id
+      JOIN warehouses w ON inv.warehouse_id = w.warehouse_id GROUP BY w.warehouse_name
+  - id: q12
+    question: Show warehouse capacity utilization
+    sql: |
+      SELECT w.warehouse_name, ROUND(100.0 * SUM(inv.quantity_on_hand) / w.capacity_units, 2) AS utilization_pct
+      FROM inventory inv JOIN warehouses w ON inv.warehouse_id = w.warehouse_id
+      GROUP BY w.warehouse_name, w.capacity_units
+  - id: q13
+    question: Average order value by customer segment
+    sql: |
+      SELECT c.segment, ROUND(AVG(i.subtotal), 2) AS aov
+      FROM invoices i JOIN customers c ON i.customer_id = c.customer_id
+      WHERE i.status <> 'Cancelled' GROUP BY c.segment
+  - id: q14
+    question: What is our days sales outstanding by payment method?
+    sql: |
+      SELECT payment_method, ROUND(AVG(paid_date - invoice_date), 1) AS dso
+      FROM invoices WHERE status = 'Paid' GROUP BY payment_method
+  - id: q15
+    question: Accounts receivable by customer region
+    sql: |
+      SELECT c.region, ROUND(SUM(i.total_amount - i.paid_amount), 2) AS receivable
+      FROM invoices i JOIN customers c ON i.customer_id = c.customer_id
+      WHERE i.status IN ('Unpaid', 'Overdue', 'Partially Paid') GROUP BY c.region
+  - id: q16
+    question: Average freight cost by shipping mode
+    sql: SELECT shipping_mode, ROUND(AVG(freight_cost), 2) AS avg_freight FROM shipments GROUP BY shipping_mode
+  - id: q17
+    question: Average transit time by carrier
+    sql: |
+      SELECT carrier, ROUND(AVG(delivered_date - ship_date), 1) AS avg_transit_days
+      FROM shipments WHERE delivered_date IS NOT NULL GROUP BY carrier
+  - id: q18
+    question: Number of late shipments per warehouse
+    sql: |
+      SELECT w.warehouse_name, COUNT(*) AS late_shipments
+      FROM shipments s JOIN warehouses w ON s.warehouse_id = w.warehouse_id
+      WHERE s.delivered_date > s.promised_date GROUP BY w.warehouse_name
+  - id: q19
+    question: Revenue by warehouse region
+    sql: |
+      SELECT w.region, ROUND(SUM(i.subtotal), 2) AS revenue
+      FROM invoices i JOIN warehouses w ON i.warehouse_id = w.warehouse_id
+      WHERE i.status <> 'Cancelled' GROUP BY w.region
+  - id: q20
+    question: Which brands sell the most units?
+    sql: |
+      SELECT p.brand, SUM(il.quantity) AS units
+      FROM invoice_lines il JOIN products p ON il.product_id = p.product_id
+      GROUP BY p.brand ORDER BY units DESC LIMIT 10
+  - id: q21
+    question: How many active suppliers do we have per country?
+    sql: SELECT country, COUNT(*) AS suppliers FROM suppliers WHERE is_active GROUP BY country
+  - id: q22
+    question: Sales revenue of the products supplied by each supplier
+    sql: |
+      SELECT s.supplier_name, ROUND(SUM(il.line_total), 2) AS revenue
+      FROM suppliers s JOIN products p ON p.supplier_id = s.supplier_id
+      JOIN invoice_lines il ON il.product_id = p.product_id
+      JOIN invoices i ON il.invoice_id = i.invoice_id
+      WHERE i.status <> 'Cancelled' GROUP BY s.supplier_name ORDER BY revenue DESC
+  - id: q23
+    question: Number of new customers per month in 2025
+    sql: |
+      SELECT DATE_TRUNC('month', created_date)::date AS month, COUNT(*) AS new_customers
+      FROM customers WHERE created_date >= '2025-01-01' AND created_date < '2026-01-01' GROUP BY 1 ORDER BY 1
+  - id: q24
+    question: Average discount percentage by product category
+    sql: |
+      SELECT p.category, ROUND(100 * AVG(il.discount_pct), 2) AS avg_discount_pct
+      FROM invoice_lines il JOIN products p ON il.product_id = p.product_id GROUP BY p.category
+  - id: q25
+    question: Which customers owe more than their credit limit?
+    sql: |
+      SELECT c.customer_name, c.credit_limit, ROUND(SUM(i.total_amount - i.paid_amount), 2) AS owed
+      FROM customers c JOIN invoices i ON i.customer_id = c.customer_id
+      WHERE i.status IN ('Unpaid', 'Overdue', 'Partially Paid')
+      GROUP BY c.customer_name, c.credit_limit HAVING SUM(i.total_amount - i.paid_amount) > c.credit_limit
+  - id: q26
+    question: How many shipments were delayed or returned last month?
+    sql: |
+      SELECT status, COUNT(*) AS shipments FROM shipments
+      WHERE status IN ('Delayed', 'Returned')
+        AND ship_date >= DATE_TRUNC('month', CURRENT_DATE) - INTERVAL '1 month'
+        AND ship_date < DATE_TRUNC('month', CURRENT_DATE)
+      GROUP BY status
+  - id: q27
+    question: Total tax collected per quarter in 2025
+    sql: |
+      SELECT EXTRACT(QUARTER FROM invoice_date) AS quarter, ROUND(SUM(tax_amount), 2) AS tax
+      FROM invoices WHERE status <> 'Cancelled' AND invoice_date >= '2025-01-01' AND invoice_date < '2026-01-01'
+      GROUP BY 1 ORDER BY 1
+  - id: q28
+    question: Top 5 products by revenue in the Electronics category
+    sql: |
+      SELECT p.product_name, ROUND(SUM(il.line_total), 2) AS revenue
+      FROM invoice_lines il JOIN products p ON il.product_id = p.product_id
+      JOIN invoices i ON il.invoice_id = i.invoice_id
+      WHERE p.category = 'Electronics' AND i.status <> 'Cancelled'
+      GROUP BY p.product_name ORDER BY revenue DESC LIMIT 5
+  - id: q29
+    question: Freight cost as a percentage of revenue for each carrier
+    sql: |
+      SELECT s.carrier, ROUND(100 * SUM(s.freight_cost) / SUM(i.subtotal), 2) AS freight_pct
+      FROM shipments s JOIN invoices i ON s.invoice_id = i.invoice_id GROUP BY s.carrier
+  - id: q30
+    question: Average delivery distance by shipping mode for delivered shipments
+    sql: |
+      SELECT shipping_mode, ROUND(AVG(distance_km), 1) AS avg_km
+      FROM shipments WHERE status = 'Delivered' GROUP BY shipping_mode
+  - id: q31
+    question: Which warehouse manager is responsible for the most units on hand?
+    sql: |
+      SELECT w.manager_name, SUM(inv.quantity_on_hand) AS units
+      FROM warehouses w JOIN inventory inv ON inv.warehouse_id = w.warehouse_id
+      GROUP BY w.manager_name ORDER BY units DESC LIMIT 1
+  - id: q32
+    question: Monthly shipping cost per order for Enterprise customers
+    sql: |
+      SELECT DATE_TRUNC('month', s.ship_date)::date AS month, ROUND(AVG(s.freight_cost), 2) AS cost_per_order
+      FROM shipments s JOIN invoices i ON s.invoice_id = i.invoice_id
+      JOIN customers c ON i.customer_id = c.customer_id
+      WHERE c.segment = 'Enterprise' GROUP BY 1 ORDER BY 1
+  - id: q33
+    question: What share of invoices are paid by credit card?
+    sql: |
+      SELECT ROUND(100.0 * COUNT(*) FILTER (WHERE payment_method = 'Credit Card') / COUNT(*), 2) AS credit_card_pct
+      FROM invoices
+  - id: q34
+    question: Which product sub-categories have the highest average unit price?
+    sql: |
+      SELECT sub_category, ROUND(AVG(unit_price), 2) AS avg_price FROM products
+      GROUP BY sub_category ORDER BY avg_price DESC LIMIT 10
