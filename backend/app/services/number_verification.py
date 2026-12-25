@@ -12,6 +12,12 @@ import re
 from dataclasses import dataclass
 
 _NUMBER = re.compile(r"(?<![\w.])[-+]?\$?\s?(\d{1,3}(?:,\d{3})+|\d+)(\.\d+)?\s?(%|[kKmMbB](?![a-zA-Z]))?")
+_MONTH = (r"(?:January|February|March|April|May|June|July|August|September|October|November|December"
+          r"|(?:Jan|Feb|Mar|Apr|Jun|Jul|Aug|Sept?|Oct|Nov|Dec)\.?)")
+_DAY = r"(?:0?[1-9]|[12]\d|3[01])(?:st|nd|rd|th)?"
+# Dates are not measurements: 2026-11-30, Nov 30, 2025, 30 November 2025 (capitalised, so "margin 30" still counts)
+_DATE = re.compile(rf"\b\d{{4}}-\d{{2}}-\d{{2}}\b|\b{_MONTH} {_DAY}\b(?![.,]?\d|%)(?:,? \d{{4}}\b)?"
+                   rf"|\b{_DAY} {_MONTH}(?=[\s,.;:)]|$)(?:,? \d{{4}}\b)?")
 _SCALE = {"k": 1e3, "m": 1e6, "b": 1e9}
 
 
@@ -52,7 +58,7 @@ def check_numbers(text: str, allowed: list[float], context: str = "") -> NumberC
     pool = list(allowed)
     pool += [v for _, v, _ in extract_numbers(context)]
     unverified, checked = [], 0
-    for raw, value, is_pct in extract_numbers(text):
+    for raw, value, is_pct in extract_numbers(_DATE.sub(" ", text)):
         if not is_pct and float(value).is_integer() and 0 <= value <= 12:
             continue  # counts like "top 3", "2 carriers", months
         if not is_pct and 1900 <= value <= 2100 and float(value).is_integer():

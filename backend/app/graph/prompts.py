@@ -13,8 +13,24 @@ Classify the user's latest message:
 - about_previous_result: a question about the previous answer itself, answerable without new data: "explain this
   chart", "why is RapidRoute so low?", "what does this SQL do?", "which row is the highest?". Only when there is
   a previous answer in the history.
+- data_change: an instruction to add, update or delete records ("set the credit limit of Acme to 50000", "delete
+  supplier 12", "add a new warehouse in Austin"). Rewrite it as a complete instruction using the chat history. Changing
+  a chart, a filter or the question itself is NOT a data change.
+- needs_clarification: use this rarely, only when the question has no usable meaning without more information, such as
+  "show me the performance" (of what?) or "compare them" with nothing earlier to refer to. Ask ONE short question in
+  reply. If a sensible business reading exists, use data_question: "top customers" means by revenue, a missing time
+  period means all the data.
 - small_talk: greetings, thanks, or "what can you do?". Reply briefly and suggest 2 example questions.
-- out_of_scope: anything unrelated. Politely say you only answer questions about the supply chain data."""
+- out_of_scope: anything unrelated. Politely say you only answer questions about the supply chain data.
+
+Examples (latest message -> intent):
+"Which customers buy the most?" -> data_question
+"How are we doing?" -> needs_clarification (reply: "Do you mean sales, deliveries or stock levels?")
+"Give me the numbers" -> needs_clarification (reply: "Which numbers: revenue, orders or inventory?")
+"Change the phone supplier's country to India" -> data_change
+
+If the assistant's last message in the history was a clarifying question, the latest message is the answer to it:
+combine both into one complete question or instruction."""
 
 SQL_SYSTEM = """You are an expert {dialect_name} analyst. Write ONE read-only SELECT query that answers the question.
 
@@ -31,10 +47,29 @@ Rules:
 - Always write a complete query: SELECT <columns> FROM <table> ... . Never return an empty or partial query.
 - Show readable names (e.g. warehouse_name, customer_name), not only IDs.
 - Give every computed column a readable snake_case alias. Never use SELECT *.
-- Data covers 2024-01-01 to 2026-11-30. Use the current date for relative periods.
+- Data covers 2024-01-01 to 2026-11-30. Today is {today}: use CURRENT_DATE for relative periods.
 - Return only what is needed to answer the question (keep results small and chartable).
 {dialect_hints}
 {schema_context}"""
+
+CHANGE_SYSTEM = """You turn an instruction into ONE {dialect_name} data change. A person reviews it before it runs.
+
+Rules:
+- Write exactly one INSERT, UPDATE or DELETE on one table. No WITH, RETURNING, ON CONFLICT, FROM or USING.
+- Use only the tables and columns listed in the schema below. Never invent columns.
+{schema_rule}
+- UPDATE and DELETE always need a WHERE clause that selects only the records the user named. Match names with
+  LOWER(column) = LOWER('name'). Never change more records or columns than asked.
+- To find records through another table, use a sub-query in WHERE: WHERE customer_id = (SELECT ...).
+- INSERT: list the column names. For a new primary key use (SELECT MAX(<key>) + 1 FROM <table>). Fill only the columns
+  the user gave a value for, plus columns that cannot be empty when their value is obvious.
+- Never guess a value. If the user did not say which record to change, or what the new value is, leave sql empty and
+  ask for it in missing_details. If the instruction is complete, missing_details must be empty.
+
+{schema_context}"""
+
+CHANGE_USER = """Instruction: {question}
+{retry}"""
 
 DIALECT_HINTS = {
     "postgres": "- Monthly trends: DATE_TRUNC('month', <date>)::date AS month. Rounding: ROUND(x::numeric, 2). "
@@ -132,5 +167,6 @@ def format_history(turns: list[dict]) -> str:
             cols = ", ".join(t["rows"][0].keys())
             lines.append(f"  Result: {t.get('row_count') or len(t['rows'])} rows (columns: {cols})")
         if t.get("answer"):
-            lines.append(f"  A: {t['answer'][:300]}")
+            label = "Assistant asked back" if t.get("asked_clarification") else "A"
+            lines.append(f"  {label}: {t['answer'][:300]}")
     return "\n".join(lines) + "\n\n"

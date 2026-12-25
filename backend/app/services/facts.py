@@ -2,7 +2,7 @@
 
 Small LLMs are bad at arithmetic (summing, percentages, "which month grew most"). So the numbers that make an
 explanation interesting are calculated here, exactly, and handed to the insight agent as FACTS. The agent's job
-becomes choosing and phrasing facts, not computing them; `number_check.py` then verifies every number it wrote.
+becomes choosing and phrasing facts, not computing them; `number_verification.py` then verifies every number it wrote.
 
 Facts produced (when they make sense for the data):
   - size of the result

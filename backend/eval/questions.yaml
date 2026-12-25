@@ -1,5 +1,5 @@
 # Evaluation set: questions with a hand-written correct ("gold") SQL query.
-# The tables and columns each question needs are derived from the gold SQL (scripts/eval_retrieval.py).
+# The tables and columns each question needs are derived from the gold SQL (scripts/evaluate_retrieval.py).
 # Every gold query is executed against the database by the eval script, so it is known to run.
 questions:
   - id: q01

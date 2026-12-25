@@ -7,7 +7,7 @@ from app.schemas.agents import ChartSpec, ColumnInfo, FollowUpAnswer, InsightDra
 from app.services.assumptions import sql_assumptions
 from app.services.facts import compute_facts
 from app.services.metadata import load_catalog
-from app.services.number_check import check_numbers, extract_numbers
+from app.services.number_verification import check_numbers, extract_numbers
 from tests.test_graph import RESULT, FakeDataSource, FakeLLM, MemoryTracker, intent, run
 
 CARRIERS = QueryResult(

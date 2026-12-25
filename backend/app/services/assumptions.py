@@ -17,7 +17,7 @@ _OPS = {exp.EQ: ("is", "is"), exp.NEQ: ("is not", "is not"), exp.GT: ("is above"
         exp.GTE: ("is at least", "is on or after"), exp.LT: ("is below", "is before"),
         exp.LTE: ("is at most", "is on or before"), exp.Like: ("matches", "matches"),
         exp.ILike: ("matches", "matches")}
-_DATE = re.compile(r"^'?\d{4}-\d{2}-\d{2}|CURRENT_DATE|DATE_TRUNC|INTERVAL|NOW\(", re.IGNORECASE)
+_DATE = re.compile(r"^'?\d{4}-\d{2}-\d{2}|^CAST\('\d{4}-|CURRENT_DATE|DATE_TRUNC|INTERVAL|NOW\(", re.IGNORECASE)
 _AGG = {exp.Sum: "sum of", exp.Avg: "average of", exp.Count: "count of", exp.Max: "maximum of", exp.Min: "minimum of"}
 
 

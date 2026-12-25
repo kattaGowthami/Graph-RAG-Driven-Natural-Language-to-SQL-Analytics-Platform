@@ -1,7 +1,7 @@
 """End-to-end SQL accuracy: does the SQL agent produce the right *answer*, with full schema vs Graph RAG?
 
 Usage:
-  uv run python scripts/eval_e2e.py --set holdout --modes full graph_rag [--model qwen2.5-coder:7b] [--limit 5]
+  uv run python scripts/evaluate_sql_accuracy.py --set holdout [--modes graph_rag] [--model qwen2.5-coder:7b]
 
 For every question: run the agent's SQL path (schema context -> SQL agent -> validate -> execute, with retries),
 then compare the rows it returned with the rows of the hand-written gold SQL.
@@ -27,6 +27,7 @@ from collections import Counter
 from datetime import datetime
 from pathlib import Path
 
+import sqlglot
 import yaml
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
@@ -36,7 +37,9 @@ from app.graph.builder import build_graph
 from app.graph.state import AgentDeps, AgentState
 from app.llm.factory import AgentModelRouter
 from app.services.metadata import FullSchemaProvider, load_catalog
-from app.services.tracker import RunTracker
+from app.services.reference_date import get_as_of
+from app.services.run_tracker import RunTracker
+from app.services.sql_validator import pin_dates
 
 
 class MemoryTracker(RunTracker):
@@ -81,6 +84,13 @@ def results_match(gold: list[dict], pred: list[dict]) -> bool:
     return all(any(_same_values([_norm(r.get(col)) for r in gold], pc) for pc in pred_cols) for col in gold[0])
 
 
+def pin(sql: str, as_of) -> str:
+    """Gold SQL must count relative dates from the same day as the app does."""
+    if as_of is None:
+        return sql
+    return pin_dates(sqlglot.parse_one(sql, read="postgres"), as_of).sql(dialect="postgres")
+
+
 def make_provider(mode: str, settings, catalog):
     if mode == "full":
         return FullSchemaProvider(catalog)
@@ -95,6 +105,7 @@ def main() -> None:
     ap.add_argument("--modes", nargs="+", choices=["full", "graph_rag"], default=["full", "graph_rag"])
     ap.add_argument("--model", help="Ollama model for the SQL agent (default: SQL_MODEL from .env)")
     ap.add_argument("--limit", type=int, help="only the first N questions")
+    ap.add_argument("--only", nargs="+", metavar="ID", help="only these question ids, e.g. h13 h14")
     ap.add_argument("--out", type=Path, default=BACKEND_DIR / "eval" / "results")
     ap.add_argument("--rescore", type=Path, help="re-check a saved results .json (re-runs its SQL, no LLM)")
     args = ap.parse_args()
@@ -108,8 +119,11 @@ def main() -> None:
     catalog = load_catalog()
     qfile = "questions.yaml" if args.set == "tuning" else "questions_holdout.yaml"
     questions = yaml.safe_load((BACKEND_DIR / "eval" / qfile).read_text())["questions"][: args.limit]
+    if args.only:
+        questions = [q for q in questions if q["id"] in args.only]
     ds = get_datasource()
-    gold_rows = {q["id"]: ds.run_readonly_query(q["sql"]).rows for q in questions}
+    as_of = get_as_of(settings, ds)
+    gold_rows = {q["id"]: ds.run_readonly_query(pin(q["sql"], as_of)).rows for q in questions}
     llm = AgentModelRouter(settings)
     graph = build_graph(sql_only=True)
     model_label = llm.describe("sql")
@@ -121,7 +135,8 @@ def main() -> None:
         rows_out = []
         for q in questions:
             tracker = MemoryTracker()
-            deps = AgentDeps(llm=llm, datasource=ds, tracker=tracker, schema_provider=provider, settings=settings)
+            deps = AgentDeps(llm=llm, datasource=ds, tracker=tracker, schema_provider=provider, settings=settings,
+                             as_of=as_of)
             start = time.perf_counter()
             final = graph.invoke(AgentState(run_id=str(tracker.run_id), question=q["question"]),
                                  config={"configurable": {"deps": deps}, "recursion_limit": 40})
@@ -174,13 +189,14 @@ def rescore(path: Path) -> None:
     """Re-run the saved predicted SQL and gold SQL and compare again (e.g. after improving the comparison)."""
     data = json.loads(path.read_text())
     ds = get_datasource()
+    as_of = get_as_of(get_settings(), ds)
     gold = {}
     for f in ("questions.yaml", "questions_holdout.yaml"):
         gold |= {q["id"]: q["sql"] for q in yaml.safe_load((BACKEND_DIR / "eval" / f).read_text())["questions"]}
     for mode, rows in data.items():
         for r in rows:
             if r["ran"] and r["sql"]:
-                r["correct"] = results_match(ds.run_readonly_query(gold[r["id"]]).rows,
+                r["correct"] = results_match(ds.run_readonly_query(pin(gold[r["id"]], as_of)).rows,
                                              ds.run_readonly_query(r["sql"]).rows)
         print(f"{mode}: {sum(r['correct'] for r in rows)}/{len(rows)} correct")
     path.write_text(json.dumps(data, indent=2, default=str))

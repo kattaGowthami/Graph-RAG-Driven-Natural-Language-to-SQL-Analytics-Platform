@@ -39,8 +39,21 @@ def get_db() -> Iterator[Session]:
         yield session
 
 
+# Columns added after the first release. create_all() only creates missing tables, so existing databases get them here.
+_ADDED_COLUMNS = (
+    "ALTER TABLE {s}.users ADD COLUMN IF NOT EXISTS password_hash VARCHAR(255)",
+    "ALTER TABLE {s}.users ADD COLUMN IF NOT EXISTS role VARCHAR(16) NOT NULL DEFAULT 'viewer'",
+    "ALTER TABLE {s}.users ADD COLUMN IF NOT EXISTS token_version INTEGER NOT NULL DEFAULT 0",
+)
+
+
 def init_app_db() -> None:
+    """Create missing tables and columns. Safe to run at every start: existing data is never touched."""
     engine = get_engine()
     with engine.begin() as conn:
         conn.execute(text(f"CREATE SCHEMA IF NOT EXISTS {APP_SCHEMA}"))
     Base.metadata.create_all(engine)
+    if engine.dialect.name == "postgresql":
+        with engine.begin() as conn:
+            for ddl in _ADDED_COLUMNS:
+                conn.execute(text(ddl.format(s=APP_SCHEMA)))
