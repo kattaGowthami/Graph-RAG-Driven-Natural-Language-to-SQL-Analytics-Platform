@@ -111,10 +111,12 @@ class ChangeEventOut(BaseModel):
 class ChangeDetail(ChangeOut):
     original_sql: str
     events: list[ChangeEventOut]
+    approval_blocked: str | None = None  # why the current user may not approve it
 
     @classmethod
-    def from_change(cls, c: ChangeRequest) -> Self:
+    def from_change(cls, c: ChangeRequest, approval_blocked: str | None = None) -> Self:
         return cls(**ChangeOut.from_change(c).model_dump(), original_sql=c.original_sql,
+                   approval_blocked=approval_blocked,
                    events=[ChangeEventOut(actor=e.actor.username, action=e.action, note=e.note, sql=e.sql,
                                           created_at=e.created_at) for e in c.events])
 

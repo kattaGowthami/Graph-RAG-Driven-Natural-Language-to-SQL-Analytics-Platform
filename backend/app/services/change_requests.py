@@ -95,6 +95,18 @@ def _pending(db: Session, change_id: uuid.UUID, revision: int | None = None) -> 
     return change
 
 
+def approval_blocked(change: ChangeRequest, user: User) -> str | None:
+    """Two people for every change: whoever asked for it, or wrote the current SQL, cannot also approve it."""
+    if get_settings().allow_self_approval:
+        return None
+    if change.requested_by == user.id:
+        return "You asked for this change yourself, so another admin has to approve it."
+    last_edit = next((e for e in reversed(change.events) if e.action == "edited"), None)
+    if last_edit is not None and last_edit.actor_id == user.id:
+        return "You wrote the current SQL, so another admin has to approve it."
+    return None
+
+
 def _store_preview(change: ChangeRequest, plan: ChangePlan, preview: ChangePreview) -> None:
     change.sql, change.operation, change.target_table = plan.sql, plan.operation, plan.table
     change.before_rows, change.after_rows = preview.before, preview.after
@@ -115,13 +127,14 @@ def edit_change(db: Session, change_id: uuid.UUID, admin: User, sql: str, revisi
     _store_preview(change, plan, preview)
     _event(db, change, admin.id, "edited")
     db.commit()
+    db.expire(change, ["events"])
     return change
 
 
 def approve_change(db: Session, change_id: uuid.UUID, admin: User, revision: int, note: str | None) -> ChangeRequest:
     change = _pending(db, change_id, revision)
-    if change.requested_by == admin.id and not get_settings().allow_self_approval:
-        raise ReviewError(403, "You asked for this change yourself, so another admin has to approve it.")
+    if reason := approval_blocked(change, admin):
+        raise ReviewError(403, reason)
     writer = _writer()
     try:
         plan = plan_change(change.sql)  # check again: never trust stored SQL
@@ -137,6 +150,12 @@ def approve_change(db: Session, change_id: uuid.UUID, admin: User, revision: int
     except ChangeDrift:
         return _reopen_after_drift(db, change, admin, plan)
     except (ChangeError, DBAPIError) as e:
+        if isinstance(e, DBAPIError) and e.connection_invalidated:
+            # The connection died: the save may or may not have gone through. Do not claim either; stay "applying".
+            change.error = "The database connection was lost while saving. Check the rows before asking again."
+            _event(db, change, admin.id, "unknown", change.error)
+            db.commit()
+            return change
         change.status = "failed"
         change.error = db_error(e) if isinstance(e, DBAPIError) else str(e)
         _event(db, change, admin.id, "failed", change.error)
