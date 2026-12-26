@@ -21,7 +21,7 @@ It is made for any subject: sales, health, finance, logistics and more. Supply c
 right away, and you can [connect your own database](docs/05-configuration-and-models.md#using-a-different-database-for-the-data).
 
 📖 **[Read the documentation](https://kattagowthami.github.io/Graph-RAG-Driven-Natural-Language-to-SQL-Analytics-Platform/)** ·
-[Quick start](#quick-start) · [How it works](#how-it-works) · [Results](#results) · [All features](docs/features.md)
+[Quick start](#quick-start) · [How it works](#how-it-works) · [All features](docs/features.md)
 
 ![How Sift answers a question: understand it, find the tables with a knowledge graph, write SQL, check and run it, then explain the result with a chart](docs/images/architecture.svg)
 
@@ -41,7 +41,7 @@ right away, and you can [connect your own database](docs/05-configuration-and-mo
 
 | | |
 |---|---|
-| 🧠 **Graph RAG** | A Neo4j knowledge graph finds only the tables, columns and business terms a question needs, so prompts are about 75–80% smaller. |
+| 🧠 **Graph RAG** | A Neo4j knowledge graph finds only the tables, columns and business terms a question needs, so prompts are about 75–80% smaller ([how it's measured](docs/07-graph-rag.md#results)). |
 | 🔁 **Fixes its own SQL** | Errors go back to the SQL agent, up to 3 attempts. |
 | ✅ **Checked explanations** | Python computes the facts, and every number the model writes is checked against the data. |
 | 🔒 **Safe by design** | Questions are read-only, by a code check and by a read-only database role. |
@@ -66,16 +66,6 @@ right away, and you can [connect your own database](docs/05-configuration-and-mo
 is saved until an admin approves it. ([guide](docs/09-accounts-and-approvals.md))
 
 [Detailed diagram of every step](docs/02-how-it-works.md#what-happens-when-you-ask-a-question)
-
-## Results
-
-| Measured on | Result |
-|---|---|
-| Finding the right tables (48 questions, 14 of them held out) | **every needed table found**, with 76–78% fewer schema tokens |
-| Correct final answers, small local model `qwen2.5:3b` (14 held-out questions) | **7 of 14** with the full schema, **6 of 14** with Graph RAG |
-
-Graph RAG saves tokens; with this small model it doesn't improve accuracy. A stronger model has not been measured yet.
-[Retrieval results](docs/07-graph-rag.md#results) · [Model results](docs/05-configuration-and-models.md)
 
 ## Quick start
 
@@ -172,28 +162,6 @@ notebooks/           explore the databases and the knowledge graph
 ```
 
 [A guide to every file](docs/03-codebase-guide.md).
-
-## API overview
-
-| Method | Path | Purpose |
-|---|---|---|
-| POST | `/api/auth/signup`, `/api/auth/login`, `/api/auth/password` | accounts; returns a login token |
-| GET/PATCH | `/api/users`, `/api/users/{id}/role` | list users and set roles (admin) |
-| GET | `/api/people` | employees and accounts together (admin) |
-| POST/PATCH/DELETE | `/api/employees`, `/api/employees/{id}/role`, `/api/employees/{id}` | manage the employee list (admin) |
-| GET | `/api/changes`, `/api/changes/{id}` | data change requests |
-| PUT/POST | `/api/changes/{id}/sql`, `/approve`, `/reject`, `/cancel` | review a data change |
-| GET/POST | `/api/sessions` | list or create chat sessions |
-| GET/PATCH/DELETE | `/api/sessions/{id}` | open (with messages and results), rename, delete |
-| GET | `/api/memory/search?q=` | search your own past questions and answers |
-| POST | `/api/chat/stream` | ask a question; streams progress events (SSE) and the final answer |
-| POST | `/api/chat` | the same, without streaming |
-| GET | `/api/runs/{id}` | process-level run with its agent steps (trace) |
-| PUT | `/api/runs/{id}/feedback` | thumbs up/down with a comment |
-| GET | `/api/analytics/overview`, `/api/analytics/agents`, `/api/analytics/me` | usage, quality and per-agent model stats |
-| GET | `/api/health` | database and LLM status |
-
-Send the login token as `Authorization: Bearer <token>`.
 
 ## Roadmap
 
