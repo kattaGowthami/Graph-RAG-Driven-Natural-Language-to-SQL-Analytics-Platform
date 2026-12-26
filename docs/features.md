@@ -116,32 +116,3 @@ The app is laid out as a set of reports, not a chat: one page per question.
 **Log in.**
 
 ![Login page](images/login.png)
-
-## Presenting it in two minutes
-
-For an interview, a demo or a potential customer:
-
-1. **The problem (15 s).** Managers have questions; the answers are in a database; only analysts can write SQL, so
-   people wait days for a simple number.
-2. **The demo (45 s).** Ask "Which carriers have the worst on-time delivery rate?". Point at the live steps, the SQL,
-   the chart, and the explanation with **✓ numbers checked**. Then ask "why is RapidRoute so low?" and show it answers
-   from the same result.
-3. **What makes it different (45 s).**
-    - *Graph RAG:* "Real company databases have hundreds of tables. Instead of sending the whole schema to the model,
-      a knowledge graph picks the tables, joins and business terms each question needs: about 75–80% smaller prompts, and every
-      needed table found on 48 test questions, including 14 held out from tuning."
-    - *Trust:* "The model never does arithmetic. Numbers are computed in Python, every number it writes is verified,
-      and the assumptions are shown. If it gets a number wrong, you see a warning instead of a confident mistake."
-    - *Safety:* "Questions run as a read-only user, SELECT only, with timeouts. A data change needs a person: previewed, approved by a second user, and logged."
-4. **Proof (15 s).** Open the agent trace and the analytics page: every step, model, token and rating is logged, and
-   the evaluation scripts measure accuracy, so improvements are numbers, not opinions.
-
-Likely questions and short answers:
-
-| Question | Answer |
-|---|---|
-| "What if the SQL is wrong?" | The database error goes back to the agent (3 attempts); the user sees the SQL and the assumptions; 👎 feedback is logged and reviewed. |
-| "Is our data sent anywhere?" | Not with local models (Ollama): everything runs on your own machine. With a hosted model only the schema and result rows are sent. |
-| "Does it work with our database?" | Postgres, MySQL, SQL Server, SQLite and more; you add descriptions of your tables and a glossary of your terms. |
-| "Why a graph and not just vector search?" | Vectors find similar *words*; the graph also knows how tables *join* and which columns a business term *uses*, so it can add the bridge tables a correct query needs. |
-| "How do you know it's accurate?" | 48 questions with hand-written correct SQL; retrieval and end-to-end accuracy are measured by scripts, per model. |
