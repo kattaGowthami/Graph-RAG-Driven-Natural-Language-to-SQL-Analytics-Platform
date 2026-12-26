@@ -1,6 +1,7 @@
 """Builds the LangGraph agent graph.
 
     START → router ─┬─ small talk / out of scope / clarifying question ──────┐
+                    ├─ about an earlier conversation → recall_past ──────────┤
                     ├─ about the previous answer → explain_previous ─────────┤
                     └─ data_question → load_schema_context → sql_agent         │
                                                                │               │
@@ -37,6 +38,7 @@ NODE_LABELS = {
     "chart_agent": "Designing chart",
     "insight_agent": "Generating insights",
     "explain_previous": "Looking at the previous answer",
+    "recall_past": "Searching your past questions",
     "change_agent": "Writing the change",
     "preview_change": "Previewing the change (nothing is saved)",
     "finalize": "Finishing up",
@@ -57,14 +59,16 @@ def build_graph(sql_only: bool = False) -> CompiledStateGraph:
     g.add_node("chart_agent", nodes.chart_agent)
     g.add_node("insight_agent", nodes.insight_agent)
     g.add_node("explain_previous", nodes.explain_previous)
+    g.add_node("recall_past", nodes.recall_past)
     g.add_node("change_agent", nodes.change_agent)
     g.add_node("preview_change", nodes.preview_change)
     g.add_node("finalize", nodes.finalize)
 
     g.add_edge(START, "router")
     g.add_conditional_edges("router", nodes.route_after_router,
-                            ["load_schema_context", "explain_previous", "finalize"])
+                            ["load_schema_context", "explain_previous", "recall_past", "finalize"])
     g.add_edge("explain_previous", "finalize")
+    g.add_edge("recall_past", "finalize")
     g.add_conditional_edges("load_schema_context", nodes.route_after_schema, ["sql_agent", "change_agent"])
     g.add_conditional_edges("change_agent", nodes.route_after_change_agent, ["preview_change", "finalize"])
     g.add_conditional_edges("preview_change", nodes.route_after_preview, ["change_agent", "finalize"])

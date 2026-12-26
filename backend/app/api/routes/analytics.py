@@ -82,6 +82,6 @@ def analytics_me(db: DB, user: CurrentUser) -> UserStats:
         func.count(case((Feedback.rating == 1, 1))), func.count(case((Feedback.rating == -1, 1)))
     ).where(Feedback.user_id == user.id)).one()
     sessions = db.scalar(select(func.count(ChatSession.id)).where(ChatSession.user_id == user.id)) or 0
-    return UserStats(user_id=user.id, username=user.username, sessions=sessions, questions=runs[0],
+    return UserStats(user_id=user.id, sessions=sessions, questions=runs[0],
                      successful=runs[1], failed=runs[2], thumbs_up=fb[0], thumbs_down=fb[1],
                      total_tokens=int(runs[3]), last_active=runs[4])

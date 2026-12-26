@@ -5,12 +5,12 @@ from __future__ import annotations
 import uuid
 
 from fastapi import APIRouter, HTTPException, Response, status
-from sqlalchemy import select
+from sqlalchemy import delete, func, select
 
 from app.api.dependencies import DB, CurrentUser
-from app.db.models import ChangeRequest, ChatSession, Feedback, Message, QueryRun, User
+from app.db.models import ChangeRequest, ChatSession, Feedback, Message, QueryRun, RunMemory, User
 from app.schemas.api import MessageOut, SessionCreate, SessionDetail, SessionOut, SessionUpdate
-from app.services.chat_service import message_to_out
+from app.services.chat_service import message_to_out, saved_past_answers
 
 router = APIRouter(prefix="/api")
 
@@ -23,13 +23,16 @@ def _owned_session(db: DB, user: User, session_id: uuid.UUID) -> ChatSession:
 
 
 @router.get("/sessions", response_model=list[SessionOut], tags=["sessions"])
-def list_sessions(db: DB, user: CurrentUser, limit: int = 100) -> list[ChatSession]:
-    return list(db.scalars(
-        select(ChatSession)
+def list_sessions(db: DB, user: CurrentUser, limit: int = 100) -> list[SessionOut]:
+    questions = (select(func.count(QueryRun.id)).where(QueryRun.session_id == ChatSession.id)
+                 .correlate(ChatSession).scalar_subquery())
+    rows = db.execute(
+        select(ChatSession, questions)
         .where(ChatSession.user_id == user.id, ChatSession.is_deleted.is_(False))
         .order_by(ChatSession.updated_at.desc())
         .limit(min(limit, 500))
-    ))
+    ).all()
+    return [SessionOut.model_validate(chat).model_copy(update={"questions": n}) for chat, n in rows]
 
 
 @router.post("/sessions", response_model=SessionOut, status_code=201, tags=["sessions"])
@@ -57,7 +60,8 @@ def get_session(session_id: uuid.UUID, db: DB, user: CurrentUser) -> SessionDeta
     for m in msgs:
         run = runs.get(m.run_id) if m.role == "assistant" and m.run_id else None
         messages.append(message_to_out(m, run, fbs.get(m.run_id) if run else None,
-                                       changes.get(m.run_id) if run else None))
+                                       changes.get(m.run_id) if run else None,
+                                       saved_past_answers(db, run) if run else None))
     return SessionDetail(id=chat.id, title=chat.title, created_at=chat.created_at, updated_at=chat.updated_at,
                          messages=messages)
 
@@ -75,4 +79,6 @@ def rename_session(session_id: uuid.UUID, body: SessionUpdate, db: DB, user: Cur
 def delete_session(session_id: uuid.UUID, db: DB, user: CurrentUser) -> Response:
     chat = _owned_session(db, user, session_id)
     chat.is_deleted = True  # soft delete: logs stay for analytics
+    db.execute(delete(RunMemory).where(RunMemory.run_id.in_(
+        select(QueryRun.id).where(QueryRun.session_id == chat.id))))  # and the app forgets it
     return Response(status_code=204)

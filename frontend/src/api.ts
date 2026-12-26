@@ -3,9 +3,12 @@ import type {
   Auth,
   Change,
   ChangeDetail,
+  Dataset,
   Feedback,
   Health,
   OverviewStats,
+  PastSearch,
+  Person,
   Role,
   RunDetail,
   Session,
@@ -70,7 +73,7 @@ async function request<T>(method: string, path: string, body?: unknown): Promise
     body: body === undefined ? undefined : JSON.stringify(body),
   });
   if (!res.ok) return fail(res);
-  return res.status === 204 ? (undefined as T) : ((await res.json()) as T);
+  return res.status === 204 || res.headers.get("content-length") === "0" ? (undefined as T) : ((await res.json()) as T);
 }
 
 export const api = {
@@ -79,7 +82,11 @@ export const api = {
   changePassword: (current_password: string, new_password: string) =>
     request<Auth>("POST", "/auth/password", { current_password, new_password }),
   whoami: () => request<User>("GET", "/users/me"),
-  listUsers: () => request<User[]>("GET", "/users"),
+  listPeople: () => request<Person[]>("GET", "/people"),
+  addEmployee: (name: string, username: string, role: Role) =>
+    request<void>("POST", "/employees", { name, username, role }),
+  setEmployeeRole: (id: string, role: Role) => request<void>("PATCH", `/employees/${id}/role`, { role }),
+  removeEmployee: (id: string) => request<void>("DELETE", `/employees/${id}`),
   setRole: (id: string, role: Role) => request<User>("PATCH", `/users/${id}/role`, { role }),
   listChanges: (state: "pending" | "all") => request<Change[]>("GET", `/changes?state=${state}`),
   getChange: (id: string) => request<ChangeDetail>("GET", `/changes/${id}`),
@@ -93,6 +100,7 @@ export const api = {
   getSession: (id: string) => request<SessionDetail>("GET", `/sessions/${id}`),
   renameSession: (id: string, title: string) => request<Session>("PATCH", `/sessions/${id}`, { title }),
   deleteSession: (id: string) => request<void>("DELETE", `/sessions/${id}`),
+  searchPast: (q: string) => request<PastSearch>("GET", `/memory/search?q=${encodeURIComponent(q)}`),
   getRun: (id: string) => request<RunDetail>("GET", `/runs/${id}`),
   putFeedback: (runId: string, rating: 1 | -1, category: string | null, comment: string | null) =>
     request<Feedback>("PUT", `/runs/${runId}/feedback`, { rating, category, comment }),
@@ -100,6 +108,7 @@ export const api = {
   overview: () => request<OverviewStats>("GET", "/analytics/overview"),
   agents: () => request<AgentStats[]>("GET", "/analytics/agents"),
   me: () => request<UserStats>("GET", "/analytics/me"),
+  dataset: () => request<Dataset>("GET", "/dataset"),
   health: () => request<Health>("GET", "/health"),
 };
 

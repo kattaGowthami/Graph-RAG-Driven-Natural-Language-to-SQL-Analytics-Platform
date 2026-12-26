@@ -11,12 +11,18 @@ export default function TraceDrawer({ runId, onClose }: { runId: string; onClose
     api.getRun(runId).then(setRun).catch((e) => setError(String(e)));
   }, [runId]);
 
+  useEffect(() => {
+    const close = (e: KeyboardEvent) => e.key === "Escape" && onClose();
+    window.addEventListener("keydown", close);
+    return () => window.removeEventListener("keydown", close);
+  }, [onClose]);
+
   return (
     <div className="drawer-backdrop" onClick={onClose}>
       <aside className="drawer" onClick={(e) => e.stopPropagation()} aria-label="Agent trace">
         <header>
-          <h3>Agent trace</h3>
-          <button className="link" onClick={onClose}>
+          <h3>Every step of this answer</h3>
+          <button className="link" aria-label="Close" autoFocus onClick={onClose}>
             ✕
           </button>
         </header>

@@ -7,7 +7,7 @@ person approves it before anything is saved.
 
 | Role | Ask questions | Request a data change | Approve, edit or reject requests | Manage roles |
 |---|---|---|---|---|
-| **viewer** (every new account) | yes | no | no | no |
+| **viewer** (new accounts, unless the employee list says otherwise) | yes | no | no | no |
 | **editor** | yes | yes | no | no |
 | **admin** | yes | yes | yes, but not their own or ones they edited | yes |
 
@@ -31,29 +31,68 @@ uv run python scripts/manage_users.py role YOUR_USERNAME admin
 uv run python scripts/manage_users.py list
 ```
 
-After that, admins change roles in the app: click your name at the bottom left.
+## The employee list
 
-**Accounts from before passwords existed** keep their chats: choose *Create account* with the same username to set a
-password. Until that is done, anyone who can open the app could claim the name, so do it before putting the app online.
+An admin adds employees under **People**: name, username and role. This can be done before the person has an account.
+
+```mermaid
+flowchart LR
+    S["Someone creates an account<br/>with a username and a password"] --> Q{"Is the username on<br/>the employee list?"}
+    Q -- yes --> R["Gets the role<br/>from the list"]
+    Q -- no --> V["Becomes a viewer"]
+    R --> A["An admin can change<br/>any role later"]
+    V --> A
+```
+
+- The list (`app.employees`) and the account always change together.
+- Removing someone from the list keeps their account, as a viewer.
+- An admin cannot change or remove their own role, so there is always one admin left.
+- With `ALLOW_SIGNUP=false`, only people on the list can create an account.
+
+To add many people at once, make a file with the columns `name,username,role` and run:
+
+```bash
+uv run python scripts/manage_users.py import employees.csv
+```
+
+**Limit to know:** the app cannot check who is typing a username. Someone who guesses a listed username could sign up first
+and get its role. To be safe, list people as viewers and raise the role once you know the account is theirs, or create the
+account yourself with a first password: `uv run python scripts/manage_users.py create USERNAME --role admin`.
+
+An account without a password (from before passwords existed) needs one before it can log in:
+`uv run python scripts/manage_users.py password USERNAME`.
 
 Without `DOMAIN_WRITE_URL` the app stays fully read-only and refuses every change request.
 
 ## What happens to a request
 
+```mermaid
+sequenceDiagram
+    autonumber
+    actor E as Editor
+    participant A as App and agents
+    participant DB as Business database
+    actor M as Admin (another person)
+    E->>A: "Set the credit limit of customer 5 to 60000"
+    A->>A: Check the role, write one edit, check it is safe
+    A->>DB: Try the edit in a transaction
+    DB-->>A: Rows before and after
+    A->>DB: ROLL BACK (nothing is saved)
+    A-->>E: Request created, waiting for approval
+    M->>A: Open the request: rows, SQL and who asked
+    alt Approve
+        A->>DB: Lock the rows and run it again
+        Note over A,DB: Saved only if the rows still match the preview
+    else Edit the SQL
+        A->>DB: Same checks and a new preview
+        Note over A,M: A different admin must approve it
+    else Reject
+        Note over A,M: Closed, nothing changed
+    end
 ```
-"Set the credit limit of customer 5 to 60000"
-   │  router: this is a data change · is the user an editor or admin?
-   ▼
-change agent writes one INSERT / UPDATE / DELETE
-   │  checks in code: one table, WHERE required, known tables only, every value came from the user
-   ▼
-preview: run it in a transaction, record the rows before and after, ROLL BACK
-   ▼
-request waits  ──►  an admin sees the rows, the SQL and who asked
-                      ├─ Edit SQL  → same checks, new preview, another admin approves
-                      ├─ Reject    → closed, nothing changed
-                      └─ Approve   → run again; committed only if the rows are still exactly as shown
-```
+
+Before the preview, plain code checks the edit: one table, a `WHERE` is required, known tables only, and every value must
+come from the user's own words.
 
 ## What protects the data
 
@@ -99,4 +138,5 @@ rarely ask on their own, so the most common vague messages are also caught in co
 | `backend/app/graph/nodes.py` | `change_agent`, `preview_change`, clarifying questions |
 | `backend/app/datasources/change_writer.py` | the only code that can change business data |
 | `backend/app/services/change_requests.py`, `app/api/routes/changes.py` | edit, approve, reject, history |
-| `frontend/src/components/ChangeCard.tsx`, `ChangesView.tsx`, `AccountView.tsx` | the screens |
+| `frontend/src/components/ChangeCard.tsx`, `ChangesView.tsx`, `PeopleView.tsx`, `AccountView.tsx` | the screens |
+| `backend/app/services/employees.py`, `app/api/routes/employees.py` | the employee list and the role each username gets |

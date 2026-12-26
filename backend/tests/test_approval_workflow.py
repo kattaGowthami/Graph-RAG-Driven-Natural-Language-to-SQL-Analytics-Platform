@@ -120,18 +120,78 @@ def test_login_rules(client):
     assert client.post("/api/auth/login", json={"username": u["name"], "password": "wrong"}).status_code == 429
 
 
-def test_old_account_sets_a_password_and_keeps_its_chats(client):
-    name = f"old_{uuid.uuid4().hex[:8]}"
+def test_username_rules(client):
+    for bad in ("a", "ana lee", "ana@shop.com", "x" * 65):
+        assert client.post("/api/auth/signup", json={"username": bad, "password": PW}).status_code == 422
+    name = f"Ana.{uuid.uuid4().hex[:8]}"
+    user = client.post("/api/auth/signup", json={"username": name, "password": PW}).json()["user"]
+    assert user["username"] == name.lower()
+
+
+def test_account_without_a_password_cannot_be_claimed(client):
+    name = f"none_{uuid.uuid4().hex[:8]}"
     with session_scope() as db:
-        old = User(username=name)
-        db.add(old)
-        db.flush()
-        db.add(chat_service.ChatSession(user_id=old.id, title="my old chat"))
-    assert client.post("/api/auth/login", json={"username": name, "password": PW}).status_code == 409
-    token = client.post("/api/auth/signup", json={"username": name, "password": PW}).json()["token"]
-    chats = client.get("/api/sessions", headers={"Authorization": f"Bearer {token}"}).json()
-    assert [c["title"] for c in chats] == ["my old chat"]
-    assert client.post("/api/auth/signup", json={"username": name, "password": "takeover try"}).status_code == 409
+        db.add(User(username=name))
+    assert client.post("/api/auth/login", json={"username": name, "password": PW}).status_code == 401
+    assert client.post("/api/auth/signup", json={"username": name, "password": PW}).status_code == 409
+
+
+def _add(client, admin, username, role, name="Ana Lee"):
+    return client.post("/api/employees", headers=admin["h"], json={"name": name, "username": username, "role": role})
+
+
+def _listed(client, admin, username):
+    return next((p for p in client.get("/api/people", headers=admin["h"]).json() if p["username"] == username), None)
+
+
+def _signup(client, username):
+    return client.post("/api/auth/signup", json={"username": username, "password": PW})
+
+
+def test_employee_gets_the_listed_role_at_signup(client):
+    admin, username = person(client, "admin"), f"emp-{uuid.uuid4().hex[:8]}"
+    assert _add(client, admin, username.upper(), "editor").status_code == 201
+    assert _add(client, admin, username, "admin").status_code == 409
+    before = _listed(client, admin, username)
+    assert before["user_id"] is None and before["role"] == "editor"
+    user = _signup(client, username).json()["user"]
+    assert user["role"] == "editor" and user["display_name"] == "Ana Lee"
+    assert _signup(client, f"new-{uuid.uuid4().hex[:8]}").json()["user"]["role"] == "viewer"
+
+    # the list and the account change together, from either side
+    e_url, u_url = f"/api/employees/{before['employee_id']}", f"/api/users/{user['id']}/role"
+    assert client.patch(f"{e_url}/role", headers=admin["h"], json={"role": "admin"}).status_code == 204
+    assert _listed(client, admin, username)["role"] == "admin"
+    client.patch(u_url, headers=admin["h"], json={"role": "editor"})
+    assert client.delete(e_url, headers=admin["h"]).status_code == 204
+    after = _listed(client, admin, username)
+    assert after["role"] == "viewer" and after["employee_id"] is None and after["user_id"] == user["id"]
+
+
+def test_employee_list_is_for_admins_and_cannot_be_used_to_gain_a_role(client):
+    viewer, admin, username = person(client), person(client, "admin"), f"boss-{uuid.uuid4().hex[:8]}"
+    assert client.get("/api/people", headers=viewer["h"]).status_code == 403
+    assert _add(client, viewer, username, "admin").status_code == 403
+    assert _add(client, admin, username, "admin").status_code == 201
+    # an admin cannot lower or remove themselves
+    assert _add(client, admin, admin["name"], "viewer").status_code == 400
+    assert _add(client, admin, admin["name"], "admin").status_code == 201
+    me = _listed(client, admin, admin["name"])["employee_id"]
+    assert client.patch(f"/api/employees/{me}/role", headers=admin["h"], json={"role": "viewer"}).status_code == 400
+    assert client.delete(f"/api/employees/{me}", headers=admin["h"]).status_code == 400
+
+def test_adding_someone_who_already_has_an_account(client):
+    user, admin = person(client), person(client, "admin")
+    assert _add(client, admin, user["name"], "editor").status_code == 201
+    assert client.get("/api/users/me", headers=user["h"]).json()["role"] == "editor"
+
+
+def test_closed_signup_still_lets_employees_in(client, monkeypatch):
+    admin, username = person(client, "admin"), f"emp-{uuid.uuid4().hex[:8]}"
+    _add(client, admin, username, "viewer")
+    monkeypatch.setattr(get_settings(), "allow_signup", False)
+    assert _signup(client, "stranger").status_code == 403
+    assert _signup(client, username).status_code == 201
 
 
 def test_only_admins_manage_roles(client):
@@ -267,3 +327,75 @@ def test_database_has_no_plain_passwords():
     with session_scope() as db:
         hashes = [h for h in db.scalars(select(User.password_hash)) if h]
     assert hashes and all(h.startswith("$argon2id$") for h in hashes)
+
+
+# --------------------------------------------------------------------------- memory of past questions
+
+
+def test_past_questions_are_private_and_forgotten_with_their_chat(monkeypatch):
+    from datetime import UTC, datetime, timedelta
+
+    from app.db.models import ChatSession, RunMemory
+    from app.llm.embeddings import EmbeddingError
+    from app.services import memory
+
+    class Embedder:
+        label = "fake"
+
+        def embed_documents(self, texts):
+            return [[1.0, 0.0] if "carrier" in t.lower() else [0.0, 1.0] for t in texts]
+
+        def embed_query(self, text):
+            if text == "broken":
+                raise EmbeddingError("down")
+            return [1.0, 0.0] if "shipping" in text else [-1.0, -1.0]
+
+    with session_scope() as db:
+        me, other = (User(username=f"mem{uuid.uuid4().hex[:8]}") for _ in range(2))
+        db.add_all([me, other])
+        db.flush()
+        chats = [ChatSession(user_id=u.id, title="Carriers") for u in (me, other)]
+        db.add_all(chats)
+        db.flush()
+        old = datetime.now(UTC) - timedelta(days=40)
+
+        def run(user, chat, question, status="success", at=old, **kw):
+            r = QueryRun(user_id=user.id, session_id=chat.id, question=question, status=status,
+                         answer_text=f"Answer: {question}", started_at=at, **kw)
+            db.add(r)
+            db.flush()
+            return r.id
+
+        first = run(me, chats[0], "Which carriers are late?")
+        follow = run(me, chats[0], "only for 2025", at=old + timedelta(minutes=1))
+        again = run(me, chats[0], "which carriers are late?", at=old + timedelta(minutes=2))
+        run(me, chats[0], "carriers that failed", status="failed")
+        run(other, chats[1], "Which carriers are late?")
+        me_id, other_id, chat_id = me.id, other.id, chats[0].id
+
+    def search(q, user=None):
+        return memory.search_past(user or me_id, q, embedder=Embedder())
+
+    assert search("what did we discuss about shipping").run_ids == [again]  # own and successful only, one per day
+    assert first not in search("carriers", other_id).run_ids
+    assert search("football").run_ids == []
+    assert "today" in search("carriers today").message and search("carriers today").run_ids == [again]
+    assert "no saved answers from yesterday" in search("what did i ask yesterday").message
+
+    with session_scope() as db:
+        assert db.get(RunMemory, first) is not None
+        shown = memory.past_answers(db, me_id, [first, follow])
+        assert [a.ask_again for a in shown] == ["Which carriers are late?", None]  # a bare follow-up can't be re-run
+        assert memory.past_answers(db, other_id, [first]) == []
+
+    with TestClient(app) as http:
+        with session_scope() as db:
+            token = auth.create_token(db.get(User, me_id))[0]
+        head = {"Authorization": f"Bearer {token}"}
+        monkeypatch.setattr(memory, "get_embedder", lambda: None)
+        assert [s["questions"] for s in http.get("/api/sessions", headers=head).json()] == [4]
+        assert http.delete(f"/api/sessions/{chat_id}", headers=head).status_code == 204
+    assert search("carriers").run_ids == []
+    with session_scope() as db:
+        assert db.get(RunMemory, first) is None
+        assert memory.past_answers(db, me_id, [first]) == []

@@ -22,8 +22,8 @@ import type { ChartSpec, ColumnInfo } from "../types";
 // Validated categorical palette (fixed order, never cycled). See dataviz reference palette.
 const SERIES = ["#257de0", "#f47230", "#00b894", "#f2a600", "#ee7fac", "#008a17", "#6a4ce2", "#ec4647"];
 const OTHER = "#9c9c9c";
-const GRID = "#e6e6e6";
-const AXIS = "#666666";
+const GRID = "#dde4ec";
+const AXIS = "#55657a";
 const MAX_SERIES = 7; // the 8th slot becomes "Other"
 
 type Row = Record<string, unknown>;
@@ -67,7 +67,7 @@ function colorFor(key: string, i: number) {
 }
 
 const tooltipStyle = {
-  contentStyle: { borderRadius: 8, border: "1px solid #e6e6e6", fontSize: 13 },
+  contentStyle: { borderRadius: 4, border: "1px solid #c5d0dc", fontSize: 13 },
   formatter: (v: unknown, name: unknown) => [fmt(v), label(String(name))] as [string, string],
 };
 

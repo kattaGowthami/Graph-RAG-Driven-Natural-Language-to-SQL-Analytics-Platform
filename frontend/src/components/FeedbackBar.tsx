@@ -40,10 +40,10 @@ export default function FeedbackBar({ runId, initial }: { runId: string; initial
   return (
     <span className="feedback">
       <button className={`thumb ${rating === 1 ? "on" : ""}`} title="Helpful" aria-pressed={rating === 1} onClick={() => rate(1)}>
-        👍
+        Helpful
       </button>
       <button className={`thumb ${rating === -1 ? "on" : ""}`} title="Not helpful" aria-pressed={rating === -1} onClick={() => rate(-1)}>
-        👎
+        Not right
       </button>
       {rating !== null && !open && (
         <button className="link small" onClick={() => setOpen(true)}>

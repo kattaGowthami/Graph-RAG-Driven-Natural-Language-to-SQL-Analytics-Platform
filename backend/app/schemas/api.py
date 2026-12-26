@@ -4,9 +4,9 @@ from __future__ import annotations
 
 import uuid
 from datetime import date, datetime
-from typing import Any, Literal, Self
+from typing import Annotated, Any, Literal, Self
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import AfterValidator, BaseModel, ConfigDict, Field, StringConstraints
 
 from app.db.models import ChangeRequest
 from app.schemas.agents import ChartSpec, ColumnInfo, InsightReport
@@ -24,8 +24,12 @@ MIN_PASSWORD = 8
 RoleName = Literal["viewer", "editor", "admin"]
 
 
+# Stored in lower case, so "Ana" and "ana" are one account.
+Username = Annotated[str, Field(min_length=2, max_length=64, pattern=r"^[A-Za-z0-9_.\-]+$"), AfterValidator(str.lower)]
+
+
 class Credentials(BaseModel):
-    username: str = Field(min_length=2, max_length=64, pattern=r"^[A-Za-z0-9_.\-]+$")
+    username: Username
     password: str = Field(min_length=1, max_length=128)
 
 
@@ -41,6 +45,23 @@ class PasswordChange(BaseModel):
 
 class RoleUpdate(BaseModel):
     role: RoleName
+
+
+class EmployeeIn(BaseModel):
+    name: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=128)]
+    username: Username
+    role: RoleName = "viewer"
+
+
+class PersonOut(BaseModel):
+    """One row of the People page: someone on the employee list, someone with an account, or both."""
+
+    user_id: uuid.UUID | None  # null: has not signed up yet
+    employee_id: uuid.UUID | None  # null: not on the employee list
+    name: str | None
+    username: str
+    role: RoleName
+    last_seen_at: datetime | None
 
 
 class UserOut(ORMModel):
@@ -96,7 +117,7 @@ class ChangeOut(BaseModel):
             target_table=c.target_table, columns=_table_columns(c),
             sql=c.sql, revision=c.revision, edited=c.sql != c.original_sql,
             affected_rows=c.affected_rows, before_rows=c.before_rows, after_rows=c.after_rows, status=c.status,
-            error=c.error, requested_by=c.requested_by, requested_by_name=c.requester.username,
+            error=c.error, requested_by=c.requested_by, requested_by_name=c.requester.label,
             created_at=c.created_at, updated_at=c.updated_at)
 
 
@@ -117,7 +138,7 @@ class ChangeDetail(ChangeOut):
     def from_change(cls, c: ChangeRequest, approval_blocked: str | None = None) -> Self:
         return cls(**ChangeOut.from_change(c).model_dump(), original_sql=c.original_sql,
                    approval_blocked=approval_blocked,
-                   events=[ChangeEventOut(actor=e.actor.username, action=e.action, note=e.note, sql=e.sql,
+                   events=[ChangeEventOut(actor=e.actor.label, action=e.action, note=e.note, sql=e.sql,
                                           created_at=e.created_at) for e in c.events])
 
 
@@ -150,6 +171,24 @@ class SessionOut(ORMModel):
     title: str
     created_at: datetime
     updated_at: datetime
+    questions: int = 0
+
+
+class PastAnswer(BaseModel):
+    """An earlier answer of the same user, found by the memory search."""
+
+    run_id: uuid.UUID
+    session_id: uuid.UUID
+    session_title: str
+    question: str
+    answer: str
+    asked_at: datetime
+    ask_again: str | None = None  # None: a follow-up that makes no sense on its own
+
+
+class PastSearch(BaseModel):
+    message: str
+    answers: list[PastAnswer]
 
 
 class FeedbackOut(ORMModel):
@@ -176,6 +215,7 @@ class RunResult(BaseModel):
     sql_attempts: int = 0
     feedback: FeedbackOut | None = None
     change: ChangeOut | None = None
+    past_answers: list[PastAnswer] = Field(default_factory=list)
 
 
 class MessageOut(ORMModel):
@@ -294,7 +334,6 @@ class OverviewStats(BaseModel):
 
 class UserStats(BaseModel):
     user_id: uuid.UUID
-    username: str
     sessions: int
     questions: int
     successful: int
@@ -311,6 +350,13 @@ class AgentModelOut(BaseModel):
     model: str
     ok: bool
     problem: str | None = None
+
+
+class DatasetOut(BaseModel):
+    """What the connected database is about, for the start page."""
+
+    starter_questions: list[str]
+    change_example: str | None
 
 
 class HealthOut(BaseModel):

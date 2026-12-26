@@ -7,15 +7,18 @@ You don't need any supply chain background to work on this project. This page gi
 A supply chain is every step a product takes to reach a customer. Picture a company that sells laptops, kitchen
 pans, safety helmets and snacks to shops and businesses all over the US:
 
-```
- Suppliers            Warehouses                 Customers
- (factories that  ──► (big buildings where   ──► (shops, businesses,
-  make products)       stock is stored)            online buyers)
-        │                     │                         ▲
-        │                     │  Shipments (trucks,     │
-        └─ products ──────────┴─ planes, ships) ────────┘
-                                         │
-                                  Invoices (the bill the customer pays)
+```mermaid
+flowchart LR
+    S["<b>Suppliers</b><br/>make the products"]:::store -- "products" --> W["<b>Warehouses</b><br/>store the stock"]:::store
+    W -- "shipment by a carrier<br/>(road, air or sea)" --> C["<b>Customers</b><br/>shops, businesses, online"]:::done
+    C -- "order" --> I["<b>Invoice</b><br/>the bill"]:::human
+    I -- "tells the warehouse<br/>what to send" --> W
+    C -- "payment" --> I
+    classDef llm fill:#ede9fe,stroke:#7c3aed,color:#0f172a
+    classDef code fill:#f1f5f9,stroke:#64748b,color:#0f172a
+    classDef human fill:#fef3c7,stroke:#d97706,color:#0f172a
+    classDef store fill:#e0f2fe,stroke:#0284c7,color:#0f172a
+    classDef done fill:#dcfce7,stroke:#16a34a,color:#0f172a
 ```
 
 1. **Suppliers** make the products. The company buys from them.
@@ -66,12 +69,20 @@ insight agent has something to find.
 
 ### How the tables connect
 
+```mermaid
+erDiagram
+    suppliers ||--o{ products : supplies
+    products ||--o{ inventory : "is stocked as"
+    warehouses ||--o{ inventory : stores
+    customers ||--o{ invoices : "is billed by"
+    warehouses ||--o{ invoices : fulfils
+    invoices ||--o{ invoice_lines : contains
+    products ||--o{ invoice_lines : "is sold on"
+    invoices ||--o{ shipments : "is delivered by"
+    warehouses ||--o{ shipments : sends
 ```
-suppliers ──< products ──< invoice_lines >── invoices >── customers
-                 │                              │  │
-                 └──< inventory >── warehouses ─┘  └──< shipments
-```
-Read `A ──< B` as "one A has many B". For example, one supplier supplies many products, and one invoice has many lines.
+
+The forked end of a line means "many". For example, one supplier supplies many products, and one invoice has many lines.
 
 ### Patterns planted in the data
 

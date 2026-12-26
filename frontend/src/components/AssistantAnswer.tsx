@@ -1,9 +1,11 @@
 import { useState } from "react";
-import type { InsightReport, Message, User } from "../types";
+import type { PastAnswer, InsightReport, Message, User } from "../types";
 import ChangeCard from "./ChangeCard";
 import ChartView from "./ChartView";
 import DataTable from "./DataTable";
 import FeedbackBar from "./FeedbackBar";
+import { FinishedRoute } from "./RouteLine";
+import PastAnswers from "./PastAnswers";
 import TraceDrawer from "./TraceDrawer";
 
 type Tab = "chart" | "table" | "sql";
@@ -12,11 +14,12 @@ interface Props {
   message: Message;
   user: User;
   onAsk: (q: string) => void;
+  onOpenPast: (a: PastAnswer) => void;
   /** Answer still streaming: parts (table, chart, insights) appear as they arrive. */
   live?: boolean;
 }
 
-export default function AssistantAnswer({ message, user, onAsk, live = false }: Props) {
+export default function AssistantAnswer({ message, user, onAsk, onOpenPast, live = false }: Props) {
   const r = message.result;
   const hasData = (r?.status === "success" || (live && r?.status === "running")) && (r?.columns.length ?? 0) > 0;
   const chartPending = live && hasData && !r?.chart;
@@ -26,7 +29,7 @@ export default function AssistantAnswer({ message, user, onAsk, live = false }: 
   const tab: Tab = chosenTab ?? (canChart && !chartPending ? "chart" : hasData ? "table" : "sql");
   const [showTrace, setShowTrace] = useState(false);
 
-  if (!r) return <div className="card">{message.content}</div>;
+  if (!r) return <div className="card reply">{message.content}</div>;
 
   if (r.status === "pending_change" && r.change) {
     return (
@@ -37,38 +40,36 @@ export default function AssistantAnswer({ message, user, onAsk, live = false }: 
     );
   }
 
+  if (r.intent === "recall_past") {
+    return (
+      <div>
+        <p className="past-intro prewrap">{message.content}</p>
+        <PastAnswers answers={r.past_answers ?? []} onOpen={onOpenPast} onAsk={onAsk} />
+      </div>
+    );
+  }
+
   if (r.status === "answered" || r.status === "clarification") {
     return (
-      <div className="card">
+      <div className="card reply">
         <p className="prewrap">{message.content}</p>
       </div>
     );
   }
 
   return (
-    <div className="card answer">
-      {r.status === "failed" ? (
-        <p className="error">{message.content}</p>
-      ) : live && !r.insights ? (
-        <p className="summary muted">
-          <span className="spinner inline" /> Generating insights…
-        </p>
-      ) : (
-        <>
-          <p className="summary">{r.insights?.summary ?? message.content}</p>
-          {r.insights && r.insights.key_findings.length > 0 && (
-            <ul className="findings">
-              {r.insights.key_findings.map((f, i) => (
-                <li key={i}>{f}</li>
-              ))}
-            </ul>
-          )}
-          {r.insights && <VerifiedBadge insights={r.insights} />}
-        </>
+    <div className="answer">
+      {!live && (
+        <div className="route-row">
+          <FinishedRoute ok={r.status !== "failed"} attempts={r.sql_attempts} rows={r.row_count} />
+          <button className="secondary small" onClick={() => setShowTrace(true)}>
+            See every step{r.latency_ms != null && ` · ${(r.latency_ms / 1000).toFixed(1)}s`}
+          </button>
+        </div>
       )}
-
+      <div className={`report ${hasData || r.sql ? "" : "single"}`}>
       {(hasData || r.sql) && (
-        <>
+        <section className="evidence card" aria-label="Evidence">
           <div className="tabs" role="tablist">
             {canChart && (
               <button role="tab" className={tab === "chart" ? "active" : ""} onClick={() => setTab("chart")}>
@@ -96,6 +97,27 @@ export default function AssistantAnswer({ message, user, onAsk, live = false }: 
             {tab === "table" && hasData && <DataTable columns={r.columns} rows={r.rows} />}
             {tab === "sql" && r.sql && <pre className="sql">{r.sql}</pre>}
           </div>
+        </section>
+      )}
+
+      <section className="reading" aria-label="Explanation">
+      {r.status === "failed" ? (
+        <p className="error">{message.content}</p>
+      ) : live && !r.insights ? (
+        <p className="summary muted">
+          <span className="spinner inline" /> Writing the explanation…
+        </p>
+      ) : (
+        <>
+          <p className="summary">{r.insights?.summary ?? message.content}</p>
+          {r.insights && r.insights.key_findings.length > 0 && (
+            <ul className="findings">
+              {r.insights.key_findings.map((f, i) => (
+                <li key={i}>{f}</li>
+              ))}
+            </ul>
+          )}
+          {r.insights && <VerifiedBadge insights={r.insights} />}
         </>
       )}
 
@@ -136,27 +158,24 @@ export default function AssistantAnswer({ message, user, onAsk, live = false }: 
         </details>
       ) : null}
 
+      </section>
+      </div>
+
       {!live && r.insights && r.insights.follow_up_questions.length > 0 && (
-        <div className="followups">
+        <section className="followups">
+          <h3>Ask next</h3>
           {r.insights.follow_up_questions.map((q) => (
             <button key={q} onClick={() => onAsk(q)}>
               {q}
             </button>
           ))}
-        </div>
+        </section>
       )}
-
       {!live && (
-      <div className="answer-footer">
-        <FeedbackBar runId={r.run_id} initial={r.feedback} />
-        <span className="muted small">
-          {r.latency_ms != null && `${(r.latency_ms / 1000).toFixed(1)}s`}
-          {r.sql_attempts > 1 && ` · ${r.sql_attempts} SQL attempts`}
-        </span>
-        <button className="link small" onClick={() => setShowTrace(true)}>
-          Agent trace
-        </button>
-      </div>
+        <div className="answer-footer">
+          <span className="muted small">Was this right?</span>
+          <FeedbackBar runId={r.run_id} initial={r.feedback} />
+        </div>
       )}
       {showTrace && <TraceDrawer runId={r.run_id} onClose={() => setShowTrace(false)} />}
     </div>

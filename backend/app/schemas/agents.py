@@ -14,7 +14,7 @@ class IntentDecision(BaseModel):
 
     intent: Literal["data_question", "about_previous_result", "data_change", "needs_clarification", "small_talk",
                     "out_of_scope"] = Field(
-        description="data_question: needs data from the supply chain database (also follow-ups that change the "
+        description="data_question: needs data from the connected database (also follow-ups that change the "
         "query, e.g. 'now by region', 'only 2025'). "
         "about_previous_result: a question about the previous answer itself that needs no new data: explain the "
         "chart, table, SQL or a number in it, why a value is high or low, what a column means. "

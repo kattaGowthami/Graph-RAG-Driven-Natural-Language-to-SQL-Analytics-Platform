@@ -22,13 +22,38 @@ gets one table (`shipments`) and the "On-Time Delivery Rate" definition, about *
 The metadata files (`backend/metadata/tables.yaml` and `glossary.yaml`) are turned into a graph stored in
 **Neo4j** (a graph database; we use the free Neo4j Aura cloud instance).
 
+```mermaid
+flowchart LR
+    T1(["Term<br/><b>Revenue</b>"]):::llm
+    T2(["Term<br/><b>Overdue Invoice</b>"]):::llm
+    I["Table<br/><b>invoices</b>"]:::store
+    U["Table<br/><b>customers</b>"]:::store
+    C1("Column<br/><b>subtotal</b>"):::code
+    C2("Column<br/><b>status</b>"):::code
+    C3("Column<br/><b>customer_id</b>"):::code
+    C4("Column<br/><b>customer_id</b>"):::code
+    V[/"Value<br/><b>Overdue</b>"/]:::human
+    E[["Example<br/><b>question + SQL</b>"]]:::done
+    T1 -- USES_COLUMN --> C1
+    T1 -- DEFINED_ON --> I
+    T2 -- USES_COLUMN --> C2
+    I -- HAS_COLUMN --> C1
+    I -- HAS_COLUMN --> C2
+    I -- HAS_COLUMN --> C3
+    C2 -- HAS_VALUE --> V
+    C3 -- REFERENCES --> C4
+    U -- HAS_COLUMN --> C4
+    I == "JOINS on customer_id" ==> U
+    E -- USES_TABLE --> I
+    classDef llm fill:#ede9fe,stroke:#7c3aed,color:#0f172a
+    classDef code fill:#f1f5f9,stroke:#64748b,color:#0f172a
+    classDef human fill:#fef3c7,stroke:#d97706,color:#0f172a
+    classDef store fill:#e0f2fe,stroke:#0284c7,color:#0f172a
+    classDef done fill:#dcfce7,stroke:#16a34a,color:#0f172a
 ```
-(Term: Revenue) ──USES_COLUMN──► (Column: invoices.subtotal) ◄──HAS_COLUMN── (Table: invoices)
-                                                                               │
-(Value: "Overdue") ◄──HAS_VALUE── (Column: invoices.status)                    │ JOINS on
-                                                                               ▼ invoices.customer_id = customers.customer_id
-                                                                         (Table: customers)
-```
+
+This is a small piece of the graph. Purple = business terms, blue = tables, grey = columns, yellow = example values,
+green = solved questions.
 
 | Node | One per | Example key | Properties |
 |---|---|---|---|
@@ -60,7 +85,29 @@ example graph queries.
 
 ## What happens for each question
 
-Graph RAG replaces only step ② of the pipeline (`load_schema_context`); the agents don't change.
+Graph RAG replaces only the `load_schema_context` step of the pipeline; the agents don't change.
+
+```mermaid
+flowchart TD
+    Q(["Which carriers have the worst<br/>on-time delivery rate?"]):::done
+    Q --> K["<b>Keyword search</b><br/>exact words"]:::code
+    Q --> V["<b>Vector search</b><br/>similar meaning"]:::code
+    K --> H["<b>Combined hits</b>"]:::code
+    V --> H
+    H --> G["<b>Follow the graph</b><br/>value → column → table<br/>term → its columns and tables"]:::store
+    G --> T["<b>Pick the tables</b>"]:::store
+    T --> J["<b>Complete the joins</b><br/>shortest path, adds bridge tables"]:::store
+    J --> C["<b>Pick the columns</b><br/>the rest are listed by name only"]:::store
+    V --> E["<b>Similar solved questions</b><br/>at most 2"]:::human
+    C --> P["<b>Short schema text</b>"]:::code
+    E --> P
+    P --> A["<b>SQL agent</b>"]:::llm
+    classDef llm fill:#ede9fe,stroke:#7c3aed,color:#0f172a
+    classDef code fill:#f1f5f9,stroke:#64748b,color:#0f172a
+    classDef human fill:#fef3c7,stroke:#d97706,color:#0f172a
+    classDef store fill:#e0f2fe,stroke:#0284c7,color:#0f172a
+    classDef done fill:#dcfce7,stroke:#16a34a,color:#0f172a
+```
 
 1. **Search.** Two searches over all nodes:
     - *keyword* (Neo4j full-text index, English analyzer, so "carriers" matches "carrier")
@@ -106,7 +153,24 @@ products → invoice_lines → invoices → customers), and column selection is 
 
 ### The learning loop
 
-Worked examples live in `backend/metadata/examples.yaml`. Answers users rate 👍 can be added to it:
+Worked examples live in `backend/metadata/examples.yaml`. Answers users rate 👍 can be added to it.
+This is not automatic: you run the script and check the SQL first, because a 👍 means the user liked the answer, not that
+the SQL is right.
+
+```mermaid
+flowchart LR
+    U["User gives 👍"]:::human --> S["add_feedback_examples.py<br/>lists new candidates"]:::code
+    S --> R["<b>You review the SQL</b>"]:::human
+    R --> Y["examples.yaml"]:::store
+    Y --> B["build_knowledge_graph.py"]:::code
+    B --> G["Knowledge graph"]:::store
+    G --> A["SQL agent sees it for<br/>similar questions"]:::llm
+    classDef llm fill:#ede9fe,stroke:#7c3aed,color:#0f172a
+    classDef code fill:#f1f5f9,stroke:#64748b,color:#0f172a
+    classDef human fill:#fef3c7,stroke:#d97706,color:#0f172a
+    classDef store fill:#e0f2fe,stroke:#0284c7,color:#0f172a
+    classDef done fill:#dcfce7,stroke:#16a34a,color:#0f172a
+```
 
 ```bash
 cd backend
@@ -118,7 +182,7 @@ uv run python scripts/build_knowledge_graph.py          # put them in the graph
 Held-out evaluation questions are never added, so the evaluation stays fair. The more the app is used and rated,
 the more examples it has to learn from, without retraining any model.
 
-Every step is recorded. In the UI, open **Agent trace** under an answer: the **Graph RAG retrieval** box shows the
+Every step is recorded. In the UI, open **See every step** on an answer: the **Graph RAG retrieval** box shows the
 tables picked, the join bridges, the glossary terms and the tokens saved.
 
 **Safety net:** if Neo4j can't be reached, the app uses the full schema for that question and says so in the trace

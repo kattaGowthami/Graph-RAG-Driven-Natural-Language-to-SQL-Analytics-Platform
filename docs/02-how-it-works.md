@@ -2,18 +2,7 @@
 
 ## The big picture
 
-```
- Browser (React, :3000)                 Backend (FastAPI, :8000)                    PostgreSQL (:5432)
- ┌─────────────────────┐   HTTP + SSE   ┌──────────────────────────────┐            ┌──────────────────────┐
- │ chat, chart, table, │ ─────────────► │ API routes                   │            │ supply_chain  (data) │
- │ feedback, analytics │ ◄───────────── │   └─ chat service            │ read-only  │ analytics_app (logs) │
- └─────────────────────┘  live updates  │        └─ LangGraph agents ──┼──────────► └──────────────────────┘
-                                        │             │                │
-                                        └─────────────┼────────────────┘
-                                                      ▼
-                                       LLM provider (Ollama locally, or Gemini /
-                                       OpenAI / Claude / Groq / OpenRouter)
-```
+![How Sift answers a question, from the question to the checked answer](images/architecture.svg)
 
 There are three running pieces: the **frontend** (what you see), the **backend** (the brain), and **Postgres**
 (the data and the logs). The backend calls an **LLM** (large language model) for the steps that need language
@@ -23,44 +12,46 @@ understanding.
 
 Example: *"Which carriers have the worst on-time delivery rate?"*
 
+```mermaid
+flowchart TD
+    Q(["Your message"]):::done --> R["<b>router</b><br/>what kind of message is this?"]:::llm
+    R -- "small talk, off-topic<br/>or unclear" --> F
+    R -- "about the last answer" --> P["<b>explain_previous</b><br/>answers from the saved result"]:::llm --> F
+    R -- "about an earlier<br/>conversation" --> M["<b>recall_past</b><br/>searches your old answers"]:::code --> F
+    R -- "question or data change" --> S["<b>load_schema_context</b><br/>tables, columns, business terms"]:::code
+    S -- "question" --> A["<b>sql_agent</b><br/>writes one SELECT"]:::llm
+    A --> V["<b>validate_sql</b><br/>safety check"]:::code
+    V -- "ok" --> X["<b>execute_sql</b><br/>read-only"]:::code
+    V -. "invalid: try again" .-> A
+    X -. "database error: try again" .-> A
+    X -- "rows" --> C["<b>chart_agent</b>"]:::llm --> F
+    X -- "rows" --> I["<b>insight_agent</b><br/>numbers are checked"]:::llm --> F
+    S -- "data change" --> W["<b>change_agent</b><br/>writes one edit"]:::llm
+    W --> D["<b>preview_change</b><br/>run, then rolled back"]:::code
+    D -. "error: try again" .-> W
+    D -- "waits for an admin" --> F["<b>finalize</b><br/>save and send the answer"]:::done
+    classDef llm fill:#ede9fe,stroke:#7c3aed,color:#0f172a
+    classDef code fill:#f1f5f9,stroke:#64748b,color:#0f172a
+    classDef human fill:#fef3c7,stroke:#d97706,color:#0f172a
+    classDef store fill:#e0f2fe,stroke:#0284c7,color:#0f172a
+    classDef done fill:#dcfce7,stroke:#16a34a,color:#0f172a
 ```
-START
-  │
-  ▼
-① router ──── greeting / off-topic? ── reply directly ────────────────────────┐
-  │ data question                                                              │
-  ▼                                                                            │
-② load_schema_context     (which tables/columns exist + business glossary)     │
-  │                                                                            │
-  ▼                                                                            │
-③ sql_agent  ◄────────────── fix and retry (max 3 attempts) ──────┐            │
-  │                                                               │            │
-  ▼                                                               │            │
-④ validate_sql ── unsafe or invalid? ─────────────────────────────┤            │
-  │ ok                                                            │            │
-  ▼                                                               │            │
-⑤ execute_sql ── database error? ─────────────────────────────────┘            │
-  │ rows                                                                       │
-  ├────────────────┐   (run at the same time)                                  │
-  ▼                ▼                                                           │
-⑥ chart_agent   ⑦ insight_agent                                                │
-  └───────┬────────┘                                                           │
-          ▼                                                                    │
-⑧ finalize ◄───────────────────────────────────────────────────────────────────┘
-  │
- END   → answer saved to the database and sent to the browser
-```
+
+Purple steps call an LLM. Grey steps are plain code. Dotted arrows are retries, at most 3 attempts in total.
+If every attempt fails, or the LLM can't be reached, the graph goes straight to `finalize` with a clear error message.
 
 | Step | What it does | Uses the LLM? |
 |---|---|---|
-| ① **router** | Decides whether this is a data question, small talk ("hi") or off-topic. For follow-ups, rewrites the question so it makes sense alone: "now by region" becomes "On-time delivery rate by carrier and region". | yes |
-| ② **load_schema_context** | Builds the "cheat sheet" for the SQL agent: every table, column, join key and glossary term. With `SCHEMA_CONTEXT_MODE=graph_rag`, only the tables and columns this question needs, retrieved from a knowledge graph (see [Graph RAG](07-graph-rag.md)). | no |
-| ③ **sql_agent** | Writes one SQL `SELECT` query. On a retry it also sees its previous attempts and the exact error messages. | yes |
-| ④ **validate_sql** | Safety check before anything touches the database (see below). | no |
-| ⑤ **execute_sql** | Runs the query read-only, with a 15-second timeout and at most 1,000 rows. | no |
-| ⑥ **chart_agent** | Picks the best chart type and which columns go on which axis. | sometimes |
-| ⑦ **insight_agent** | Writes the summary, key findings, recommendations and 3 follow-up questions. | sometimes |
-| ⑧ **finalize** | Decides the final status (success / failed / answered) and the answer text. | no |
+| **router** | Decides what the message is: a data question, a data change, a question about the last answer, small talk ("hi"), off-topic, or too vague. For follow-ups, rewrites the question so it makes sense alone: "now by region" becomes "On-time delivery rate by carrier and region". | yes |
+| **load_schema_context** | Builds the "cheat sheet" for the SQL agent: every table, column, join key and glossary term. With `SCHEMA_CONTEXT_MODE=graph_rag`, only the tables and columns this question needs, retrieved from a knowledge graph (see [Graph RAG](07-graph-rag.md)). | no |
+| **sql_agent** | Writes one SQL `SELECT` query. On a retry it also sees its previous attempts and the exact error messages. | yes |
+| **validate_sql** | Safety check before anything touches the database (see below). | no |
+| **execute_sql** | Runs the query read-only, with a 15-second timeout and at most 1,000 rows. | no |
+| **chart_agent** | Picks the best chart type and which columns go on which axis. | sometimes |
+| **insight_agent** | Writes the summary, key findings, recommendations and 3 follow-up questions. | sometimes |
+| **explain_previous** | Answers "explain this chart" or "why is X low?" from the saved result, without a new query. | yes |
+| **change_agent**, **preview_change** | For data changes: write one edit, then try it and roll it back to show the rows. A person approves it later ([guide 9](09-accounts-and-approvals.md)). | change_agent only |
+| **finalize** | Decides the final status (success / failed / answered / waiting for approval) and the answer text. | no |
 
 The steps and their connections are defined in `backend/app/graph/builder.py`. Each step's code is in `backend/app/graph/nodes.py`.
 
@@ -149,8 +140,30 @@ Each chat remembers its last 3 successful questions (`HISTORY_TURNS`), along wit
    carrier for 2025").
 2. The **SQL agent** also sees the earlier questions and their SQL, so it can change the previous query instead of starting over.
 
-Memory is per chat: a new chat starts fresh. Reopening an old chat from the sidebar restores its memory, because it
+This short memory is per chat: a new chat starts fresh. Reopening an old chat from the sidebar restores its memory, because it
 is rebuilt from the database. Small local models (3B) sometimes misunderstand follow-ups; hosted models handle them much better.
+
+## Finding old conversations (long-term memory)
+
+Ask "what did we find about late carriers last week?" in any chat, or type in **Search past questions** on the left.
+You get the old answers with their dates, a button to open the full report and, where possible, one to run the question
+again.
+
+1. **Noticing it.** Plain code in the router recognises questions about earlier conversations. "What did we *sell* last
+   week?" is still a normal data question.
+2. **Time words.** "yesterday", "last week", "5 days ago" become real dates. If nothing fits those dates, the app says
+   so and shows matches from other days.
+3. **Searching.** Every saved answer is compared with the topic in two ways: by meaning (embeddings, so "late shipping
+   companies" finds "worst on-time delivery rate") and by shared words. Without an embedding model, only words are used.
+4. **Answering.** No chat model writes the reply. The app shows saved answers, so it cannot make up a memory. If nothing
+   is close enough, it says that it found nothing.
+
+Rules: people only find their **own** questions (admins too), deleting a chat removes it from this memory, and only
+answers that worked are searched. New answers are indexed in the table `run_memories` the first time someone searches.
+The cutoff is `MEMORY_MIN_SCORE`; it was set with a small check on `nomic-embed-text`, so test it again if you change the
+embedding model.
+
+The app does not remember facts about a person yet, such as "I only look after the West region".
 
 ## What gets stored: three levels of logs
 
@@ -158,7 +171,8 @@ Everything goes into the `analytics_app` database, schema `app`:
 
 | Level | Table | One row per… | Main columns |
 |---|---|---|---|
-| **User** | `users` | person (log in by username) | username, created_at, last_seen_at |
+| **User** | `users` | person (logs in with a username) | username, display_name, role, created_at, last_seen_at |
+| | `employees` | person an admin has listed | name, username, role given at sign-up |
 | | `chat_sessions` | conversation | user_id, title, updated_at, is_deleted (deleting a chat hides it but keeps its logs) |
 | | `messages` | chat message | role (user / assistant), content, run_id |
 | | `feedback` | rating on an answer | rating (+1 / −1), category (wrong_sql, wrong_chart, …), comment |
@@ -167,10 +181,10 @@ Everything goes into the `analytics_app` database, schema `app`:
 
 These logs make it possible to:
 - **reopen old chats**, with charts and tables, because results are stored on `query_runs`
-- open the **agent trace** (link under each answer): every step, prompt, output, tokens and timing
+- open the **agent trace** (**See every step** on each answer): every step, prompt, output, tokens and timing
 - use the **analytics page**: success rate, first-try SQL success, latency, tokens and thumbs-up rate, plus per-agent and per-model stats
 - **compare models**: run the same questions on Ollama and on Gemini, then compare by `model` in `agent_steps`
-- **build an evaluation set** from questions that got a thumbs-down
+- **find what to fix**: thumbs-down answers show which questions fail; 👍 answers can become worked examples after a review ([how](07-graph-rag.md#the-learning-loop))
 
 ## Graph RAG
 
@@ -179,5 +193,5 @@ or only the part the question needs (`SCHEMA_CONTEXT_MODE=graph_rag`, about 500 
 
 Graph RAG stores tables, columns, glossary terms and example values as a **knowledge graph** in Neo4j. For each
 question it finds the closest nodes (keyword + vector search), follows the graph to the tables and columns they
-belong to, adds the join path between the tables, and sends the SQL agent only that. Only step ② changes; the agents
+belong to, adds the join path between the tables, and sends the SQL agent only that. Only `load_schema_context` changes; the agents
 are the same. Full details and evaluation results: [Graph RAG](07-graph-rag.md).

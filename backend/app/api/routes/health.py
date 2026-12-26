@@ -5,12 +5,13 @@ from __future__ import annotations
 from fastapi import APIRouter
 from sqlalchemy import select
 
-from app.api.dependencies import DB
+from app.api.dependencies import DB, CurrentUser
 from app.config import get_settings
 from app.datasources import get_datasource
 from app.datasources.change_writer import get_change_writer
 from app.llm import get_agent_llm
-from app.schemas.api import AgentModelOut, HealthOut
+from app.schemas.api import AgentModelOut, DatasetOut, HealthOut
+from app.services.metadata import load_catalog
 from app.services.reference_date import get_as_of
 
 router = APIRouter(prefix="/api")
@@ -38,3 +39,9 @@ def health(db: DB) -> HealthOut:
                      models_missing=problems, schema_context_mode=s.schema_context_mode,
                      data_as_of=get_as_of(s, ds) if domain_ok else None,
                      changes_enabled=get_change_writer() is not None)
+
+
+@router.get("/dataset", response_model=DatasetOut, tags=["health"])
+def dataset(user: CurrentUser) -> DatasetOut:
+    info = load_catalog().dataset
+    return DatasetOut(starter_questions=info.starter_questions, change_example=info.change_example)

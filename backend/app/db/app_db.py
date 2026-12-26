@@ -39,11 +39,13 @@ def get_db() -> Iterator[Session]:
         yield session
 
 
-# Columns added after the first release. create_all() only creates missing tables, so existing databases get them here.
-_ADDED_COLUMNS = (
+# Changes made after the first release. create_all() only creates missing tables, so existing databases get them here.
+_MIGRATIONS = (
     "ALTER TABLE {s}.users ADD COLUMN IF NOT EXISTS password_hash VARCHAR(255)",
     "ALTER TABLE {s}.users ADD COLUMN IF NOT EXISTS role VARCHAR(16) NOT NULL DEFAULT 'viewer'",
     "ALTER TABLE {s}.users ADD COLUMN IF NOT EXISTS token_version INTEGER NOT NULL DEFAULT 0",
+    "ALTER TABLE {s}.query_runs ADD COLUMN IF NOT EXISTS standalone_question TEXT",
+    "ALTER TABLE {s}.query_runs ADD COLUMN IF NOT EXISTS recalled_run_ids JSONB",
 )
 
 
@@ -55,5 +57,5 @@ def init_app_db() -> None:
     Base.metadata.create_all(engine)
     if engine.dialect.name == "postgresql":
         with engine.begin() as conn:
-            for ddl in _ADDED_COLUMNS:
+            for ddl in _MIGRATIONS:
                 conn.execute(text(ddl.format(s=APP_SCHEMA)))

@@ -21,7 +21,7 @@ from app.db.models import User
 Role = Literal["viewer", "editor", "admin"]
 _ALGORITHM = "HS256"
 _hasher = PasswordHasher()
-# Checked when the username does not exist, so a wrong name takes as long as a wrong password.
+# Checked when the account does not exist, so a wrong username takes as long as a wrong password.
 _DUMMY_HASH = _hasher.hash("not-a-real-password")
 
 

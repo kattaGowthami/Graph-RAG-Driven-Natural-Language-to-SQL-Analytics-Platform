@@ -92,6 +92,7 @@ app/
 ├── graph/             the LangGraph agent pipeline
 ├── llm/               model clients + factory (Ollama, OpenAI, Gemini, Claude, Groq, OpenRouter, …)
 ├── datasources/       database clients + factory (Postgres, MySQL, SQLite, SQL Server, …)
+├── rag/               Graph RAG: knowledge graph, Neo4j store, retriever
 ├── db/                the app database: tables for users, chats, logs, feedback
 └── services/          business logic: chat orchestration, SQL validation, metadata, logging
 ```
@@ -167,6 +168,7 @@ app/
 | `facts.py` | The facts engine: highest, lowest, gaps, shares of total, trends and outliers, computed in Python before the insight agent runs ([Explanations](08-explanations.md)). |
 | `number_verification.py` | Finds every number in an explanation and checks it against the data and facts (rounding and K/M/B allowed). |
 | `assumptions.py` | Reads the SQL with sqlglot and lists what the answer assumed: tables, filters, how each value was calculated, glossary definitions. |
+| `memory.py` | Finds old answers of the same user by meaning, words and date ([How it works](02-how-it-works.md#finding-old-conversations-long-term-memory)). |
 | `run_tracker.py` | `RunTracker`: writes one `agent_steps` row per step (thread-safe, because chart and insight run in parallel) and adds up tokens per run. Logging problems never break an answer. |
 | `auth.py` | Password hashing, signed login tokens, a limit on wrong passwords. |
 | `change_requests.py` | Life of a data change: save the proposal, edit, approve, reject, cancel, history. |
@@ -178,6 +180,7 @@ app/
 |---|---|
 | `tables.yaml` | Each table and column described in business language, with example values and relationships (join keys). This is how the LLM knows what `promised_date` means. Better descriptions mean better SQL. |
 | `glossary.yaml` | Business terms → definitions + SQL hints (revenue, OTD, stockout, AR, DSO, …). Translates managers' words into SQL. |
+| `dataset.yaml` | What the connected database is about: its subject, extra SQL rules and the questions on the start page. The agents' instructions are filled in from it. |
 | `examples.yaml` | Worked examples: questions with their correct SQL. The most similar ones are shown to the SQL agent (Graph RAG mode). Grows from 👍 answers via `scripts/add_feedback_examples.py`. |
 
 They are also the source of the **Graph RAG knowledge graph**: rebuild it after editing them (`uv run python scripts/build_knowledge_graph.py`).
@@ -240,16 +243,21 @@ frontend/
     ├── types.ts          TypeScript types matching the backend's Pydantic models
     ├── styles.css        all styling
     └── components/
-        ├── Login.tsx         login and sign-up screen
+        ├── Login.tsx         login and sign-up
         ├── ChangeCard.tsx    one data change: rows before/after, SQL, approve/edit/reject
         ├── ChangesView.tsx   list of data change requests
-        ├── AccountView.tsx   change password; roles (admin)
-        ├── Sidebar.tsx       chat history (grouped by date), new / rename / delete chat, health dots, log out
-        ├── ChatView.tsx      one conversation: messages, example questions, live progress + streamed partial answer, input box
-        ├── AssistantAnswer.tsx  one answer: summary, findings, Chart / Table / SQL tabs, recommendations, follow-up chips, feedback, trace link
+        ├── AccountView.tsx   change password
+        ├── PeopleView.tsx    employee list and everyone's role (admin)
+        ├── DataHeap.tsx      the login picture: a heap of numbers turning into an answer
+        ├── TopBar.tsx        main menu, health dots, account, log out
+        ├── RouteLine.tsx     the agents' steps drawn as a tracking line
+        ├── Sidebar.tsx       your analyses and their questions, search in past questions, rename, delete
+        ├── PastAnswers.tsx   old answers found by the memory search, with their dates
+        ├── ChatView.tsx      the question bar and one report page per question, with live progress
+        ├── AssistantAnswer.tsx  one report: chart / table / SQL on the left, explanation on the right, questions to ask next
         ├── ChartView.tsx     draws a ChartSpec with Recharts (bar, line, area, pie, scatter, KPI) using a colour-blind-safe palette
         ├── DataTable.tsx     sortable, paginated result table with CSV download
-        ├── FeedbackBar.tsx   👍 / 👎 + category + comment (saved per answer; click again to remove)
+        ├── FeedbackBar.tsx   Helpful / Not right + category + comment (saved per answer; click again to remove)
         ├── TraceDrawer.tsx   side panel: every agent step with model, tokens, latency, prompt and output
         └── AnalyticsView.tsx usage dashboard: user, process and model level stats
 ```

@@ -28,6 +28,7 @@ from app.schemas.agents import (
 )
 from app.services.assumptions import sql_assumptions
 from app.services.facts import compute_facts
+from app.services.memory import is_recall_request
 from app.services.metadata import get_full_provider, load_catalog
 from app.services.number_verification import check_numbers, numbers_in_rows
 from app.services.sql_validator import validate_change, validate_sql, values_not_from_user
@@ -48,12 +49,33 @@ def _history_dicts(state: AgentState) -> list[dict]:
 # --------------------------------------------------------------------------- router
 
 
+def _router_system() -> str:
+    catalog = load_catalog()
+    info = catalog.dataset
+    return prompts.ROUTER_SYSTEM.format(subject=info.subject, topics=info.topics,
+                                        tables=", ".join(t.name for t in catalog.tables))
+
+
+def _greeting() -> str:
+    areas = load_catalog().dataset.areas
+    return f"Hello! Ask me about {areas}." if areas else "Hello! Ask me anything about your data."
+
+
+def _vague_question() -> str:
+    areas = load_catalog().dataset.areas
+    return f"Which part do you mean: {areas}?" if areas else "Which part of the data do you mean?"
+
+
 def router(state: AgentState, config: RunnableConfig) -> dict[str, Any]:
     d = _deps(config)
     start = time.perf_counter()
+    if d.recall is not None and is_recall_request(state.question):  # plain code: instant, and no model can misread it
+        d.tracker.record(node="router", agent="system", status="ok", latency_ms=_ms(start),
+                         input={"question": state.question}, output={"intent": "recall_past"})
+        return {"intent": "recall_past", "standalone_question": state.question}
     user = prompts.format_history(_history_dicts(state)) + f"Latest message: {state.question}"
     try:
-        decision, usage = d.llm.invoke(agent="router", schema=IntentDecision, system=prompts.ROUTER_SYSTEM, user=user)
+        decision, usage = d.llm.invoke(agent="router", schema=IntentDecision, system=_router_system(), user=user)
     except LLMError as e:
         # Router failure should not block analytics: assume it is a data question.
         d.tracker.record(node="router", agent="router", model=d.llm.describe("router"), status="error",
@@ -97,10 +119,10 @@ def _check_intent(intent: str, reply: str, standalone: str, state: AgentState, d
     last = state.history[-1] if state.history else None
     asked_before = last is not None and last.asked_clarification
     if _GREETING.match(state.question):
-        return "small_talk", reply or "Hello! Ask me about sales, stock, deliveries, customers or suppliers."
+        return "small_talk", reply or _greeting()
     if not state.history and _VAGUE.match(state.question):
         return "needs_clarification", (reply if intent == "needs_clarification" and reply else
-                                       "Which part do you mean: sales, deliveries, stock levels or payments?")
+                                       _vague_question())
     if intent == "needs_clarification" and (asked_before or not reply):
         return "data_question", ""  # never ask twice in a row: answer with the best reading
     if intent == "data_change":
@@ -116,6 +138,8 @@ def _check_intent(intent: str, reply: str, standalone: str, state: AgentState, d
 
 
 def route_after_router(state: AgentState) -> str:
+    if state.intent == "recall_past":
+        return "recall_past"
     if state.intent == "about_previous_result" and any(t.rows for t in state.history):
         return "explain_previous"
     if state.intent in ("data_question", "about_previous_result", "data_change"):
@@ -168,6 +192,7 @@ def sql_agent(state: AgentState, config: RunnableConfig) -> dict[str, Any]:
         schema_rule=schema_rule,
         today=(f"{d.as_of.isoformat()} (the latest day in the data)" if d.as_of else dt.date.today().isoformat()),
         dialect_hints=prompts.DIALECT_HINTS.get(ds.dialect, ""),
+        dataset_rules="".join(f"- {r}\n" for r in load_catalog().dataset.sql_rules),
         schema_context=state.schema_context,
     )
     retry = ""
@@ -467,11 +492,12 @@ def insight_agent(state: AgentState, config: RunnableConfig) -> dict[str, Any]:
     )
     allowed = numbers_in_rows(result.rows) + facts.numbers
     context = f"{question}\n{state.validated_sql}"
+    system = prompts.INSIGHT_SYSTEM.format(subject=load_catalog().dataset.subject)
     draft, check, prompt = None, None, user
     for attempt in (1, 2):
         start = time.perf_counter()
         try:
-            draft, usage = d.llm.invoke(agent="insight", schema=InsightDraft, system=prompts.INSIGHT_SYSTEM,
+            draft, usage = d.llm.invoke(agent="insight", schema=InsightDraft, system=system,
                                         user=prompt)
         except LLMError as e:
             d.tracker.record(node="insight_agent", agent="insight", model=d.llm.describe("insight"), status="error",
@@ -521,7 +547,8 @@ def explain_previous(state: AgentState, config: RunnableConfig) -> dict[str, Any
         rows="\n".join(json.dumps(r, default=str) for r in prev.rows[:shown]), new_question=state.question)
     start = time.perf_counter()
     try:
-        ans, usage = d.llm.invoke(agent="insight", schema=FollowUpAnswer, system=prompts.FOLLOW_UP_SYSTEM, user=user)
+        system = prompts.FOLLOW_UP_SYSTEM.format(subject=load_catalog().dataset.subject)
+        ans, usage = d.llm.invoke(agent="insight", schema=FollowUpAnswer, system=system, user=user)
     except LLMError as e:
         d.tracker.record(node="explain_previous", agent="insight", model=d.llm.describe("insight"), status="error",
                          latency_ms=_ms(start), input={"user_prompt": user}, error=str(e))
@@ -540,12 +567,27 @@ def explain_previous(state: AgentState, config: RunnableConfig) -> dict[str, Any
 # --------------------------------------------------------------------------- finalize
 
 
+def recall_past(state: AgentState, config: RunnableConfig) -> dict[str, Any]:
+    """Search the user's own earlier answers. No model writes the reply, so nothing can be made up."""
+    d = _deps(config)
+    assert d.recall is not None  # the router only comes here when it is set
+    start = time.perf_counter()
+    try:
+        found = d.recall(state.question)
+    except Exception as e:  # noqa: BLE001 - a broken search must not look like "nothing found"
+        d.tracker.record(node="recall_past", agent="system", status="error", latency_ms=_ms(start), error=str(e))
+        return {"reply": "I couldn't search your past questions just now. Please try again."}
+    d.tracker.record(node="recall_past", agent="system", status="ok", latency_ms=_ms(start),
+                     output={"found": len(found.run_ids)})
+    return {"reply": found.message, "recalled_run_ids": [str(i) for i in found.run_ids]}
+
+
 def finalize(state: AgentState, config: RunnableConfig) -> dict[str, Any]:
     d = _deps(config)
     explained = state.intent == "about_previous_result" and state.result is None and state.attempts == 0
-    if state.intent in ("small_talk", "out_of_scope", "change_denied") or explained:
+    if state.intent in ("small_talk", "out_of_scope", "change_denied", "recall_past") or explained:
         status = "answered"
-        text = state.reply or "I can answer questions about the supply chain data."
+        text = state.reply or f"I can answer questions about the {load_catalog().dataset.subject} data."
     elif state.intent == "needs_clarification":
         status = "clarification"
         text = state.reply or "Could you tell me a bit more about what you need?"

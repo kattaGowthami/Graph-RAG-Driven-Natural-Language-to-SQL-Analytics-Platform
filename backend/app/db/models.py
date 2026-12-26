@@ -60,6 +60,25 @@ class User(Base):
 
     sessions: Mapped[list[ChatSession]] = relationship(back_populates="user")
 
+    @property
+    def label(self) -> str:
+        """Who this is, for approvals and history. Always has the username: anyone can pick any display name."""
+        name = self.display_name
+        return f"{name} ({self.username})" if name and name.lower() != self.username else self.username
+
+
+class Employee(Base):
+    """Filled in by an admin before people sign up: the role each username gets when it creates an account."""
+
+    __tablename__ = "employees"
+    __table_args__ = {"schema": APP_SCHEMA}
+
+    id: Mapped[uuid.UUID] = _uuid_pk()
+    name: Mapped[str] = mapped_column(String(128), nullable=False)
+    username: Mapped[str] = mapped_column(String(64), unique=True, nullable=False, index=True)
+    role: Mapped[str] = mapped_column(String(16), nullable=False, default="viewer", server_default="viewer")
+    created_at: Mapped[datetime] = _created()
+
 
 class ChatSession(Base):
     __tablename__ = "chat_sessions"
@@ -107,6 +126,8 @@ class QueryRun(Base):
         ForeignKey(f"{APP_SCHEMA}.chat_sessions.id"), index=True, nullable=False
     )
     question: Mapped[str] = mapped_column(Text, nullable=False)
+    standalone_question: Mapped[str | None] = mapped_column(Text)  # a follow-up rewritten to make sense on its own
+    recalled_run_ids: Mapped[list[str] | None] = mapped_column(JsonType)  # past answers shown for a memory question
     # running | success | failed | answered (small talk) | clarification | pending_change
     status: Mapped[str] = mapped_column(String(16), nullable=False, default="running")
     intent: Mapped[str | None] = mapped_column(String(32))
@@ -129,6 +150,18 @@ class QueryRun(Base):
 
     steps: Mapped[list[AgentStep]] = relationship(back_populates="run", order_by="AgentStep.step_order")
     feedback: Mapped[list[Feedback]] = relationship(back_populates="run")
+
+
+class RunMemory(Base):
+    """Search index of past answers: the meaning of one answered question as a vector."""
+
+    __tablename__ = "run_memories"
+    __table_args__ = {"schema": APP_SCHEMA}
+
+    run_id: Mapped[uuid.UUID] = mapped_column(ForeignKey(f"{APP_SCHEMA}.query_runs.id", ondelete="CASCADE"),
+                                              primary_key=True)
+    model: Mapped[str] = mapped_column(String(128), nullable=False)  # vectors of different models do not compare
+    embedding: Mapped[list[float]] = mapped_column(JsonType, nullable=False)
 
 
 class AgentStep(Base):

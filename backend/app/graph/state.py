@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import datetime as dt
+from collections.abc import Callable
 from dataclasses import dataclass
 from typing import Any, Literal
 
@@ -11,6 +12,7 @@ from app.datasources.base import DataSourceClient
 from app.datasources.change_writer import ChangeWriter
 from app.llm.base import AgentLLM
 from app.schemas.agents import ChangeProposal, ChartSpec, InsightReport, QueryResult
+from app.services.memory import Recall
 from app.services.metadata import SchemaContextProvider
 from app.services.run_tracker import RunTracker
 
@@ -67,6 +69,9 @@ class AgentState(BaseModel):
     # data changes: a checked, previewed proposal that waits for a human approval
     change: ChangeProposal | None = None
 
+    # memory: ids of earlier answers that fit the question
+    recalled_run_ids: list[str] = Field(default_factory=list)
+
     # final
     status: str = "running"
     answer_text: str | None = None
@@ -84,4 +89,5 @@ class AgentDeps:
     as_of: dt.date | None = None  # day that relative dates count from; None = the real current date
     user_role: str = "viewer"  # viewer | editor | admin
     change_writer: ChangeWriter | None = None  # None = the app is read-only
+    recall: Callable[[str], Recall] | None = None  # searches the user's past answers; None = switched off
     extra: dict[str, Any] | None = None

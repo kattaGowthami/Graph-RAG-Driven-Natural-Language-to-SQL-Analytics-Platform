@@ -12,6 +12,7 @@ from datetime import UTC, datetime, timedelta
 from typing import Any
 
 from sqlalchemy import select, update
+from sqlalchemy.orm import Session
 
 from app.config import get_settings
 from app.datasources import get_datasource
@@ -22,8 +23,9 @@ from app.graph.builder import NODE_LABELS, get_graph
 from app.graph.state import AgentDeps, AgentState, HistoryTurn
 from app.llm import get_agent_llm
 from app.schemas.agents import ChangeProposal, ChartSpec, InsightReport, QueryResult
-from app.schemas.api import ChangeOut, FeedbackOut, MessageOut, RunResult, StreamEvent
+from app.schemas.api import ChangeOut, FeedbackOut, MessageOut, PastAnswer, RunResult, StreamEvent
 from app.services.change_requests import save_proposal
+from app.services.memory import past_answers, search_past
 from app.services.metadata import get_schema_provider
 from app.services.reference_date import get_as_of
 from app.services.run_tracker import RunTracker
@@ -45,7 +47,7 @@ class ChatError(Exception):
 
 
 def run_to_result(run: QueryRun, feedback: Feedback | None = None,
-                  change: ChangeRequest | None = None) -> RunResult:
+                  change: ChangeRequest | None = None, past: list[PastAnswer] | None = None) -> RunResult:
     return RunResult(
         run_id=run.id,
         status=run.status,
@@ -61,18 +63,24 @@ def run_to_result(run: QueryRun, feedback: Feedback | None = None,
         sql_attempts=run.sql_attempts,
         feedback=FeedbackOut.model_validate(feedback) if feedback else None,
         change=ChangeOut.from_change(change) if change else None,
+        past_answers=past or [],
     )
 
 
 def message_to_out(msg: Message, run: QueryRun | None, feedback: Feedback | None = None,
-                   change: ChangeRequest | None = None) -> MessageOut:
+                   change: ChangeRequest | None = None, past: list[PastAnswer] | None = None) -> MessageOut:
     return MessageOut(
         id=msg.id,
         role=msg.role,  # type: ignore[arg-type]
         content=msg.content,
         created_at=msg.created_at,
-        result=run_to_result(run, feedback, change) if run is not None else None,
+        result=run_to_result(run, feedback, change, past) if run is not None else None,
     )
+
+
+def saved_past_answers(db: Session, run: QueryRun) -> list[PastAnswer]:
+    """Looked up on every read, so an answer from a chat deleted since then is gone here too."""
+    return past_answers(db, run.user_id, [uuid.UUID(i) for i in run.recalled_run_ids or []])
 
 
 # --------------------------------------------------------------------------- chat turn
@@ -195,7 +203,8 @@ def _chat_turn(user_id: uuid.UUID, question: str, session_id: uuid.UUID | None, 
         datasource = get_datasource()
         deps = AgentDeps(llm=get_agent_llm(), datasource=datasource, tracker=tracker,
                          schema_provider=get_schema_provider(), settings=settings,
-                         as_of=get_as_of(settings, datasource), user_role=role, change_writer=get_change_writer())
+                         as_of=get_as_of(settings, datasource), user_role=role, change_writer=get_change_writer(),
+                         recall=lambda text: search_past(user_id, text, exclude_run=run_id))
         for chunk in get_graph().stream(
             AgentState(run_id=str(run_id), question=question, history=history),
             config={"configurable": {"deps": deps}, "recursion_limit": 40},
@@ -226,6 +235,8 @@ def _chat_turn(user_id: uuid.UUID, question: str, session_id: uuid.UUID | None, 
         assert run is not None
         run.status = status
         run.intent = state.get("intent")
+        run.standalone_question = state.get("standalone_question")
+        run.recalled_run_ids = state.get("recalled_run_ids") or None
         run.schema_context_mode = state.get("schema_mode") or run.schema_context_mode
         run.schema_context_chars = len(state["schema_context"]) if state.get("schema_context") else None
         run.final_sql = proposal.sql if proposal else state.get("validated_sql") or state.get("candidate_sql")
@@ -253,6 +264,6 @@ def _chat_turn(user_id: uuid.UUID, question: str, session_id: uuid.UUID | None, 
             change = save_proposal(db, proposal, run_id=run_id, user_id=user_id,
                                    request_text=state.get("standalone_question") or question)
         db.refresh(assistant)
-        out = message_to_out(assistant, run, change=change)
+        out = message_to_out(assistant, run, change=change, past=saved_past_answers(db, run))
 
     yield StreamEvent(type="final", data={**ids, "assistant_message": out.model_dump(mode="json")})

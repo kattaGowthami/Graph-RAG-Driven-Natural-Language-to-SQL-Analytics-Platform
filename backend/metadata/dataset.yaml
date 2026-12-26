@@ -1,0 +1,26 @@
+# What the connected database is about. The agents and the start page read this file, so nothing in the code is tied to
+# one subject. When you connect another database, rewrite this file together with tables.yaml and glossary.yaml.
+
+subject: supply chain              # used in the agents' instructions: "a <subject> analyst"
+
+# One sentence part for the agent that decides whether a message is about this data.
+topics: >-
+  sales, revenue, stock, deliveries, carriers, payments, customers, suppliers from Jan 2024 to Nov 2026
+
+# Offered when a message is too vague: "Which part do you mean: ...?"
+areas: sales, deliveries, stock levels or payments
+
+# Extra rules for writing SQL on this data. Leave the list empty if there are none.
+sql_rules:
+  - "Revenue/sales: exclude invoices with status = 'Cancelled' unless asked otherwise."
+  - "Data covers 2024-01-01 to 2026-11-30."
+
+# Questions to try on the start page. Four is enough.
+starter_questions:
+  - Which carriers have the worst on-time delivery rate?
+  - What was our monthly revenue trend in 2026?
+  - How much money is overdue, by customer segment?
+  - How many out-of-stock items does each warehouse have?
+
+# Shown to people who may ask for data changes. Remove it if you don't use them.
+change_example: Set the credit limit of customer 5 to 60000

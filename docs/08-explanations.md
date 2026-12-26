@@ -10,10 +10,20 @@ It is built so that the model **cannot quietly get numbers wrong**.
 
 ## The four layers
 
-```
- query result ──► ① facts engine ──► ② insight agent ──► ③ number check ──► ④ assumptions ──► answer
-                  (Python, exact)    (LLM, writes)       (every number      (read from
-                                                          verified, 1 retry)  the SQL)
+```mermaid
+flowchart LR
+    R[("Query result")]:::store --> F["<b>① Facts engine</b><br/>Python, exact"]:::code
+    F --> I["<b>② Insight agent</b><br/>LLM writes"]:::llm
+    I --> N{"<b>③ Number check</b>"}:::code
+    N -. "a number is wrong:<br/>one retry" .-> I
+    N -- "all match" --> A["<b>④ Assumptions</b><br/>read from the SQL"]:::code
+    N -- "still wrong" --> W["Shown with a warning"]:::human --> A
+    A --> O(["Answer"]):::done
+    classDef llm fill:#ede9fe,stroke:#7c3aed,color:#0f172a
+    classDef code fill:#f1f5f9,stroke:#64748b,color:#0f172a
+    classDef human fill:#fef3c7,stroke:#d97706,color:#0f172a
+    classDef store fill:#e0f2fe,stroke:#0284c7,color:#0f172a
+    classDef done fill:#dcfce7,stroke:#16a34a,color:#0f172a
 ```
 
 ### ① Facts engine: the numbers are computed, not guessed

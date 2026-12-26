@@ -18,11 +18,17 @@ The app is shipped as **two Docker images**, built separately:
 | **backend** | `backend/Dockerfile` | Python 3.13, the FastAPI app, the LangGraph agents, the metadata YAML files and the data-loading scripts. No test or notebook packages. | 8000 (or `$PORT`) |
 | **frontend** | `frontend/Dockerfile` | The React app built into static files, served by **nginx**. nginx also forwards every `/api/...` request to the backend. | 8080 (or `$PORT`) |
 
-```
-browser ──► frontend container (nginx)
-              ├── /            → React app (static files)
-              └── /api/...     → backend container (FastAPI) ──► Postgres
-                                                              └─► LLM (Ollama / Gemini / ...)
+```mermaid
+flowchart LR
+    B(["Browser"]):::done --> N["<b>Frontend container</b><br/>nginx + React files"]:::code
+    N -- "/api/..." --> P["<b>Backend container</b><br/>FastAPI + agents"]:::code
+    P --> D[("Postgres")]:::store
+    P --> L["LLM<br/>Ollama, Gemini, ..."]:::llm
+    classDef llm fill:#ede9fe,stroke:#7c3aed,color:#0f172a
+    classDef code fill:#f1f5f9,stroke:#64748b,color:#0f172a
+    classDef human fill:#fef3c7,stroke:#d97706,color:#0f172a
+    classDef store fill:#e0f2fe,stroke:#0284c7,color:#0f172a
+    classDef done fill:#dcfce7,stroke:#16a34a,color:#0f172a
 ```
 
 **Words you will meet:**
@@ -143,9 +149,16 @@ All are free, and none need a credit card at the time of writing. Free-tier limi
 
 ## Deploy for free: Neon + Render + Gemini
 
-```
-Render: frontend (static site or nginx image) ──► Render: backend (Docker) ──► Neon Postgres
-                                                                         └──► Gemini API
+```mermaid
+flowchart LR
+    F["<b>Render</b><br/>frontend"]:::code --> B["<b>Render</b><br/>backend (Docker)"]:::code
+    B --> N[("<b>Neon</b><br/>Postgres")]:::store
+    B --> G["<b>Gemini</b> API"]:::llm
+    classDef llm fill:#ede9fe,stroke:#7c3aed,color:#0f172a
+    classDef code fill:#f1f5f9,stroke:#64748b,color:#0f172a
+    classDef human fill:#fef3c7,stroke:#d97706,color:#0f172a
+    classDef store fill:#e0f2fe,stroke:#0284c7,color:#0f172a
+    classDef done fill:#dcfce7,stroke:#16a34a,color:#0f172a
 ```
 
 ### Step 1: Gemini key
@@ -258,7 +271,7 @@ Render redeploys automatically on every `git push` to `main`. Nothing else to do
 - **Render free web services sleep** after about 15 minutes without visitors. The first visit afterwards takes up to a minute while the backend wakes up. The static site (option A) does not sleep.
 - **Neon free tier** is far larger than this dataset (~80k rows).
 - **Gemini free tier** has per-minute and per-day request limits. Each question uses about 3–4 model calls.
-- **Anyone with the link can create an account** and use up your Gemini quota. Set `ALLOW_SIGNUP=false` to add people yourself with `scripts/manage_users.py create`.
+- **Anyone with the link can create an account** and use up your Gemini quota. Set `ALLOW_SIGNUP=false` so only people on the [employee list](09-accounts-and-approvals.md#the-employee-list) can join.
 
 ## Troubleshooting
 
@@ -266,7 +279,7 @@ Render redeploys automatically on every `git push` to `main`. Nothing else to do
 |---|---|
 | Backend log: `connection refused` / `could not translate host name` | A database URL is wrong. Check it has `postgresql+psycopg://` and `?sslmode=require`. |
 | UI loads but every request fails with a CORS error (browser console) | Static-site option: `CORS_ORIGINS` on the backend must exactly match the frontend URL, written as a JSON list `["https://..."]`. |
-| UI shows "LLM unavailable" | Missing or wrong `GEMINI_API_KEY`, or a model name the provider doesn't have. Hover the LLM dot in the sidebar for details. |
+| UI shows "LLM unavailable" | Missing or wrong `GEMINI_API_KEY`, or a model name the provider doesn't have. Hover the Model dot in the top bar for details. |
 | First request takes ~1 minute | The free backend was asleep. Normal on the free tier. |
 | `docker compose` backend can't reach Ollama | Start Ollama with `OLLAMA_HOST=0.0.0.0 ollama serve`, or use an API provider. |
 | `port is already allocated` | Your dev servers (uvicorn / `npm run dev`) or local Postgres are using the port. Stop them, or change the left-hand port in `docker-compose.yml`. |

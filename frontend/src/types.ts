@@ -49,6 +49,23 @@ export interface Session {
   title: string;
   created_at: string;
   updated_at: string;
+  questions: number;
+}
+
+/** An earlier answer of the same user, found by the memory search. */
+export interface PastAnswer {
+  run_id: string;
+  session_id: string;
+  session_title: string;
+  question: string;
+  answer: string;
+  asked_at: string;
+  ask_again: string | null; // null: a follow-up that makes no sense on its own
+}
+
+export interface PastSearch {
+  message: string;
+  answers: PastAnswer[];
 }
 
 export type ColumnKind = "number" | "string" | "date" | "boolean";
@@ -102,6 +119,7 @@ export interface RunResult {
   sql_attempts: number;
   feedback: Feedback | null;
   change?: Change | null;
+  past_answers?: PastAnswer[];
 }
 
 export interface Message {
@@ -180,7 +198,6 @@ export interface AgentStats {
 }
 
 export interface UserStats {
-  username: string;
   sessions: number;
   questions: number;
   successful: number;
@@ -196,6 +213,20 @@ export interface AgentModel {
   model: string;
   ok: boolean;
   problem: string | null;
+}
+
+export interface Person {
+  user_id: string | null; // null: has not signed up yet
+  employee_id: string | null; // null: not on the employee list
+  name: string | null;
+  username: string;
+  role: Role;
+  last_seen_at: string | null;
+}
+
+export interface Dataset {
+  starter_questions: string[];
+  change_example: string | null;
 }
 
 export interface Health {

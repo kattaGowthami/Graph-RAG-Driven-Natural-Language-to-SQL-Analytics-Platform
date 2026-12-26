@@ -7,7 +7,7 @@ Rules:
 - **Restart the backend after any `.env` change**: `Ctrl+C`, then `uv run uvicorn app.main:app --reload --port 8000`.
 - `KEY=` (empty) means "not set".
 - **Never commit `.env`** or paste keys into code, chat messages or notebooks. `.env` is already git-ignored.
-- After changing models, check http://localhost:8000/api/health (or hover over the LLM dot in the sidebar). It shows
+- After changing models, check http://localhost:8000/api/health (or hover over the Model dot in the top bar). It shows
   each agent's `provider:model` and any problem, such as a missing key or a model that isn't downloaded.
 
 ## How model selection works
@@ -211,13 +211,26 @@ tools (psql, DBeaver) use the plain `postgresql://…` form.
 | `QUERY_TIMEOUT_MS` | `15000` | maximum time a generated query may run |
 | `MAX_RESULT_ROWS` | `1000` | rows returned at most (the UI saves the first 500 with the chat) |
 | `HISTORY_TURNS` | `3` | earlier questions remembered for follow-ups |
+| `MEMORY_MIN_SCORE` | `0.56` | how close in meaning an old answer must be to be found; tuned for `nomic-embed-text` |
 
 ---
 
 ## Using a different database for the data
 
-The agents work with any SQL database. Change `DOMAIN_READONLY_URL` (and `DOMAIN_SCHEMA`), install the driver, and
-describe your tables in `backend/metadata/tables.yaml` and `glossary.yaml`.
+The app is not tied to supply chains: that is only the sample data. To use your own database:
+
+1. Change `DOMAIN_READONLY_URL` (and `DOMAIN_SCHEMA`) in `backend/.env`, and install the driver (table below).
+2. Describe your data in `backend/metadata/`:
+
+    | File | What to write |
+    |---|---|
+    | `dataset.yaml` | what the data is about, extra SQL rules, and the questions shown on the start page |
+    | `tables.yaml` | your tables, columns and how they join |
+    | `glossary.yaml` | your business terms, such as "revenue" or "active patient" |
+    | `examples.yaml` | solved questions with correct SQL. Replace the sample ones, or empty the list |
+
+3. With Graph RAG on, rebuild the graph: `uv run python scripts/build_knowledge_graph.py`.
+4. Restart the backend.
 
 | Database | `DOMAIN_READONLY_URL` example | Install the driver |
 |---|---|---|

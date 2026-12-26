@@ -80,6 +80,7 @@ class Settings(BaseSettings):
     query_timeout_ms: int = 15_000
     max_result_rows: int = 1_000
     history_turns: int = 3
+    memory_min_score: float = 0.56  # how close in meaning a past answer must be; tuned for nomic-embed-text
 
     # "Today" for relative dates such as "last month": auto (latest date in the column below) | today | YYYY-MM-DD
     data_as_of: str = "auto"
@@ -89,7 +90,7 @@ class Settings(BaseSettings):
     # Signs login tokens. Empty = a new random key at every start (everyone has to log in again after a restart).
     auth_secret: SecretStr | None = None
     auth_token_hours: int = Field(12, ge=1, le=24 * 30)
-    allow_signup: bool = True  # false: only an admin can create accounts (scripts/manage_users.py)
+    allow_signup: bool = True  # false: only people on the employee list can create an account
 
     # ------------------------------------------------------------------ data changes (human approval)
     # Connection with INSERT/UPDATE/DELETE rights, used only to preview and apply approved changes. PostgreSQL only.

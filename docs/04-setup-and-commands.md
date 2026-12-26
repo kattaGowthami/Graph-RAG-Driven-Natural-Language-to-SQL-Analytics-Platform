@@ -73,8 +73,8 @@ Use two terminals.
 - After a computer or WSL restart, if Postgres isn't running: `sudo service postgresql start`. If Ollama isn't
   running: `ollama serve`.
 
-To check everything at once, open http://localhost:8000/api/health, or look at the two dots at the bottom of the
-sidebar (Database, LLM). Hover over the LLM dot to see each agent's model and any problem.
+To check everything at once, open http://localhost:8000/api/health, or look at the two dots in the top
+bar (Database, Model). Hover over the Model dot to see each agent's model and any problem.
 
 ---
 
@@ -143,7 +143,7 @@ pandas, SQLAlchemy and the project's own code (`app.config`), and reads the same
 | `uv run python scripts/generate_data.py` | regenerate the CSVs (`--seed 7` gives different data) |
 | `uv run python scripts/load_domain_data.py` | reload the supply chain tables (**deletes and recreates** them) |
 | `uv run python scripts/init_app_db.py` | create any missing app tables and columns (the backend also does this at every start) |
-| `uv run python scripts/manage_users.py list` | show accounts; also `create`, `role NAME admin`, `password NAME` |
+| `uv run python scripts/manage_users.py list` | show accounts; also `import employees.csv`, `create NAME`, `role NAME admin`, `password NAME` |
 | `bash scripts/setup_data_changes.sh` (from the repo root) | turn on data changes with approval ([guide 9](09-accounts-and-approvals.md)) |
 | `uv run jupyter lab ../notebooks` | open the notebook in the browser |
 | `uv add <pkg>` / `uv remove <pkg>` | add / remove a dependency |

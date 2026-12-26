@@ -55,7 +55,19 @@ class SQLExample(BaseModel):
     sql: str
 
 
+class DatasetInfo(BaseModel):
+    """What the connected database is about (dataset.yaml). The defaults suit any database."""
+
+    subject: str = "business"
+    topics: str = "everything stored in them"
+    areas: str = ""
+    sql_rules: list[str] = Field(default_factory=list)
+    starter_questions: list[str] = Field(default_factory=list)
+    change_example: str | None = None
+
+
 class Catalog(BaseModel):
+    dataset: DatasetInfo = Field(default_factory=DatasetInfo)
     schema_name: str
     tables: list[TableMeta]
     relationships: list[Relationship]
@@ -81,16 +93,17 @@ def load_catalog(metadata_dir: Path | None = None) -> Catalog:
     tables_doc = yaml.safe_load((d / "tables.yaml").read_text(encoding="utf-8"))
     glossary_doc = yaml.safe_load((d / "glossary.yaml").read_text(encoding="utf-8"))
     return Catalog(
+        dataset=DatasetInfo.model_validate(_optional_doc(d, "dataset.yaml")),
         schema_name=tables_doc["schema"],
         tables=[TableMeta.model_validate(t) for t in tables_doc["tables"]],
         relationships=[Relationship.model_validate(r) for r in tables_doc.get("relationships", [])],
         glossary=[GlossaryTerm.model_validate(g) for g in glossary_doc.get("terms", [])],
-        examples=[SQLExample.model_validate(e) for e in _examples_doc(d).get("examples", [])],
+        examples=[SQLExample.model_validate(e) for e in _optional_doc(d, "examples.yaml").get("examples", [])],
     )
 
 
-def _examples_doc(d: Path) -> dict:
-    path = d / "examples.yaml"
+def _optional_doc(d: Path, name: str) -> dict:
+    path = d / name
     return yaml.safe_load(path.read_text(encoding="utf-8")) or {} if path.exists() else {}
 
 

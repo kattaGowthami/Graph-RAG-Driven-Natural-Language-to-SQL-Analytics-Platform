@@ -1,6 +1,6 @@
 # Documentation site. Preview: uvx --with mkdocs-material mkdocs serve -a localhost:8001
 site_name: Graph RAG–Driven NL to SQL Analytics Platform
-site_description: Documentation for the conversational text-to-SQL analytics platform
+site_description: Ask your database in plain English and get the answer, a chart, the SQL and a checked explanation
 docs_dir: docs
 site_url: https://kattagowthami.github.io/Graph-RAG-Driven-Natural-Language-to-SQL-Analytics-Platform/
 repo_url: https://github.com/kattaGowthami/Graph-RAG-Driven-Natural-Language-to-SQL-Analytics-Platform
@@ -18,6 +18,7 @@ nav:
   - 6. Docker and deployment: 06-deployment.md
   - 7. Graph RAG: 07-graph-rag.md
   - 8. Explanations you can trust: 08-explanations.md
+  - 9. Accounts and approvals: 09-accounts-and-approvals.md
 
 theme:
   name: material
@@ -42,4 +43,8 @@ markdown_extensions:
   - attr_list
   - toc: {permalink: true}
   - pymdownx.highlight
-  - pymdownx.superfences
+  - pymdownx.superfences:
+      custom_fences:
+        - name: mermaid
+          class: mermaid
+          format: !!python/name:pymdownx.superfences.fence_code_format

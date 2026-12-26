@@ -33,17 +33,17 @@ export default function AnalyticsView() {
 
   return (
     <div className="analytics">
-      <h2>Usage & agent analytics</h2>
+      <h2>Usage</h2>
       {error && <p className="error">{error}</p>}
 
       {me && (
         <section>
-          <h3>You (user level)</h3>
+          <h3>You</h3>
           <div className="tiles">
-            <Tile label="Chats" value={me.sessions.toLocaleString()} />
+            <Tile label="Analyses" value={me.sessions.toLocaleString()} />
             <Tile label="Questions" value={me.questions.toLocaleString()} />
             <Tile label="Answered" value={me.successful.toLocaleString()} hint={`${me.failed} failed`} />
-            <Tile label="Feedback" value={`👍 ${me.thumbs_up} · 👎 ${me.thumbs_down}`} />
+            <Tile label="Feedback" value={`${me.thumbs_up} / ${me.thumbs_down}`} hint="helpful / not right" />
             <Tile label="Tokens used" value={me.total_tokens.toLocaleString()} />
           </div>
         </section>
@@ -51,20 +51,20 @@ export default function AnalyticsView() {
 
       {overview && (
         <section>
-          <h3>All runs (process level)</h3>
+          <h3>Everyone's questions</h3>
           <div className="tiles">
-            <Tile label="Runs" value={overview.runs.toLocaleString()} hint={`${overview.users} users · ${overview.sessions} chats`} />
+            <Tile label="Runs" value={overview.runs.toLocaleString()} hint={`${overview.users} users · ${overview.sessions} analyses`} />
             <Tile label="Success rate" value={pct(overview.success_rate)} />
             <Tile label="First-try SQL success" value={pct(overview.first_try_sql_success_rate)} hint={`avg ${overview.avg_sql_attempts?.toFixed(2) ?? "—"} attempts`} />
             <Tile label="Avg latency" value={ms(overview.avg_latency_ms)} />
-            <Tile label="Thumbs up" value={pct(overview.thumbs_up_rate)} hint={`${overview.feedback_count} ratings`} />
+            <Tile label="Rated helpful" value={pct(overview.thumbs_up_rate)} hint={`${overview.feedback_count} ratings`} />
             <Tile label="Tokens" value={(overview.total_prompt_tokens + overview.total_completion_tokens).toLocaleString()} hint={`${overview.total_prompt_tokens.toLocaleString()} prompt`} />
           </div>
         </section>
       )}
 
       <section>
-        <h3>Agents & models (model level)</h3>
+        <h3>Agents and models</h3>
         <div className="table-scroll">
           <table>
             <thead>

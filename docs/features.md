@@ -24,7 +24,7 @@ Everything the platform does today, grouped by what it is for. Each item links t
 | **Safe by design** | Only a single `SELECT` is allowed (parsed with `sqlglot`), only known tables, a read-only database user, a timeout and a row limit. A question can never change data. |
 | **Data changes with human approval** | Editors can ask for a change in plain English. An admin sees the exact rows before and after, can edit the SQL, and approves it. Nothing is saved before that ([guide 9](09-accounts-and-approvals.md)). |
 | **Asks instead of guessing** | If a message is too vague, or a change has no value, the app asks one short question. |
-| **Login and roles** | Passwords (Argon2), signed tokens, and viewer / editor / admin roles. |
+| **Login and roles** | Passwords (Argon2), signed tokens, and viewer / editor / admin roles. An admin lists employees with a role; they get it when they sign up. |
 | **Relative dates follow the data** | "Last month" counts from the latest day in the data, so answers do not go empty as time passes. |
 
 ## Conversations
@@ -32,6 +32,7 @@ Everything the platform does today, grouped by what it is for. Each item links t
 | Feature | What it means |
 |---|---|
 | **Chat history** | Reopen any earlier chat and keep asking. Results, charts and explanations are stored. |
+| **Search past questions** | "What did we find about late carriers last week?" finds your old answers by meaning, with their dates. Open the report or run it again. Private to each person. |
 | **Follow-up questions** | "Now only for 2025" or "split that by region" are rewritten into a full question using the earlier turns. |
 | **Questions about an answer** | "Why is RapidRoute so low?", "explain this chart", "what does this SQL do?" are answered from the previous result without running a new query. |
 | **Smart routing** | Greetings and off-topic questions get a short reply instead of a SQL attempt. |
@@ -51,7 +52,7 @@ Everything the platform does today, grouped by what it is for. Each item links t
 
 | Feature | What it means |
 |---|---|
-| **Feedback** | 👍 / 👎 with a category and a comment on every answer. |
+| **Feedback** | Helpful / Not right (👍 / 👎) with a category and a comment on every answer. |
 | **Agent trace** | Under each answer: every step, the model used, tokens, time, retries, and what Graph RAG retrieved. |
 | **Three levels of logging** | User (users, chats, messages, feedback), process (one row per question), model (one row per agent call) — all in Postgres. |
 | **Analytics page** | Per user, per run and per agent/model: success rate, first-try SQL success, latency, tokens, thumbs-up rate. |
@@ -75,6 +76,46 @@ Everything the platform does today, grouped by what it is for. Each item links t
 | **Docker** | Separate backend and frontend images plus a Compose file. [Details](06-deployment.md) |
 | **Documentation site** | This site, built with MkDocs and published with GitHub Pages. |
 | **Notebooks** | Explore the Postgres data, and build the knowledge graph step by step. |
+
+## Screens
+
+The app is laid out as a set of reports, not a chat: one page per question.
+
+**One question, one report.** The evidence is on the left, the explanation on the right.
+
+![A report with chart and explanation](images/report.png)
+
+**Progress as it happens.** Each stop on the line is one step of the agents. Results show up as soon as they are ready.
+
+![Live progress](images/live.png)
+
+**Start page.** Questions to try, by area.
+
+![Start page](images/home.png)
+
+**An old conversation, found again:**
+
+![Past answers with their dates, and buttons to open or run them again](images/memory.png)
+
+**Data change waiting for an admin.**
+
+![Data change with approve, edit and reject](images/approve.png)
+
+**Every step of an answer.**
+
+![Steps with models, tokens and the tables Graph RAG picked](images/trace.png)
+
+**People.** An admin adds employees and sets their role.
+
+![Employee list with a role for each person](images/people.png)
+
+**Usage.**
+
+![Usage numbers per person, for everyone and per agent](images/usage.png)
+
+**Log in.**
+
+![Login page](images/login.png)
 
 ## Presenting it in two minutes
 

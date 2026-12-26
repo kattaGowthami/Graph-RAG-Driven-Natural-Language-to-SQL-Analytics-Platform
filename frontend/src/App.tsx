@@ -5,7 +5,9 @@ import AnalyticsView from "./components/AnalyticsView";
 import ChangesView from "./components/ChangesView";
 import ChatView from "./components/ChatView";
 import Login from "./components/Login";
+import PeopleView from "./components/PeopleView";
 import Sidebar, { type View } from "./components/Sidebar";
+import TopBar from "./components/TopBar";
 import type { Auth, Health, Session, User } from "./types";
 
 export default function App() {
@@ -16,6 +18,11 @@ export default function App() {
   const [activeId, setActiveId] = useState<string | null>(null);
   const [view, setView] = useState<View>("chat");
   const [health, setHealth] = useState<Health | null>(null);
+  const [openCount, setOpenCount] = useState(0); // a new number gives a fresh page
+  const [page, setPage] = useState<number | null>(null); // which question of the open analysis; null = the newest
+  const [questions, setQuestions] = useState<string[]>([]); // of the open analysis
+  const [focusRun, setFocusRun] = useState<string | null>(null);
+  const [listOpen, setListOpen] = useState(false); // small screens only
 
   const refreshSessions = useCallback(async () => {
     try {
@@ -41,7 +48,7 @@ export default function App() {
     if (!userId) return;
     refreshSessions();
     refreshPending();
-    api.whoami().then(setUser).catch(() => undefined); // picks up a role changed since the last login
+    api.whoami().then(updateUser).catch(() => undefined); // picks up a role changed since the last login
     api.health().then(setHealth).catch(() => setHealth(null));
   }, [userId, refreshSessions, refreshPending]);
 
@@ -51,13 +58,33 @@ export default function App() {
     setUser(auth.user);
   }
 
+  function updateUser(u: User) {
+    const auth = getStoredAuth();
+    if (auth) storeAuth({ ...auth, user: u });
+    setUser(u);
+  }
+
+  function show(v: View) {
+    setView(v);
+    setListOpen(false);
+  }
+
+  function openSession(id: string | null, runId: string | null = null) {
+    if (id !== activeId) setQuestions([]);
+    if (id === null || id !== activeId || runId) setOpenCount((n) => n + 1);
+    setPage(null);
+    setFocusRun(runId);
+    setActiveId(id);
+    show("chat");
+  }
+
   function logout() {
     storeAuth(null);
     setUser(null);
     setView("chat");
     setPendingChanges(0);
     setSessions([]);
-    setActiveId(null);
+    openSession(null);
   }
 
   if (!user) {
@@ -68,46 +95,58 @@ export default function App() {
 
   return (
     <div className="app">
+      <TopBar user={user} view={view} health={health} pendingChanges={pendingChanges} onShow={show}
+        onToggleList={() => {
+          setListOpen(view === "chat" ? !listOpen : true);
+          setView("chat");
+        }}
+        onLogout={logout} />
+      <div className="body">
+      {view === "chat" && sessions.length > 0 && (
       <Sidebar
-        user={user}
         sessions={sessions}
         activeId={activeId}
-        view={view}
-        health={health}
-        onSelect={(id) => {
-          setActiveId(id);
-          setView("chat");
+        open={listOpen}
+        questions={questions}
+        page={page}
+        onPage={(i) => {
+          setPage(i);
+          setListOpen(false);
         }}
-        onNew={() => {
-          setActiveId(null);
-          setView("chat");
-        }}
+        onSelect={(id) => openSession(id)}
+        onOpenPast={(a) => openSession(a.session_id, a.run_id)}
+        onNew={() => openSession(null)}
         onRename={async (id, title) => {
           await api.renameSession(id, title);
           refreshSessions();
         }}
         onDelete={async (id) => {
           await api.deleteSession(id);
-          if (id === activeId) setActiveId(null);
+          if (id === activeId) openSession(null);
           refreshSessions();
         }}
-        pendingChanges={pendingChanges}
-        onShow={setView}
-        onLogout={logout}
       />
+      )}
       <main className="main">
         {view === "analytics" ? (
           <AnalyticsView />
         ) : view === "changes" ? (
           <ChangesView user={user} enabled={health?.changes_enabled ?? true} onReviewed={refreshPending} />
+        ) : view === "people" && user.role === "admin" ? (
+          <PeopleView user={user} />
         ) : view === "account" ? (
           <AccountView user={user} onAuth={signIn} />
         ) : (
           <ChatView
             user={user}
             health={health}
-            key={activeId ?? "new"}
+            key={openCount}
             sessionId={activeId}
+            page={page}
+            onPage={setPage}
+            onQuestions={setQuestions}
+            focusRun={focusRun}
+            onOpenPast={(a) => openSession(a.session_id, a.run_id)}
             onSessionCreated={(id) => {
               setActiveId(id);
               refreshSessions();
@@ -120,6 +159,7 @@ export default function App() {
           />
         )}
       </main>
+      </div>
     </div>
   );
 }

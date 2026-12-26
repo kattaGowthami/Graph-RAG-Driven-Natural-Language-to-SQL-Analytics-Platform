@@ -1,6 +1,27 @@
 import { useState } from "react";
 import { api } from "../api";
 import type { Auth } from "../types";
+import DataHeap from "./DataHeap";
+import { Mark } from "./TopBar";
+
+function Frame({ children }: { children: React.ReactNode }) {
+  return (
+    <div className="login">
+      <section className="login-pitch">
+        <span className="brand">
+          <Mark /> Sift
+        </span>
+        <h1>A mountain of data. Take just what you need.</h1>
+        <p>
+          Ask any SQL database a question in plain English. Sift finds the right tables, writes the SQL and gives you the
+          answer with a chart.
+        </p>
+        <DataHeap />
+      </section>
+      <div className="login-side">{children}</div>
+    </div>
+  );
+}
 
 export default function Login({ onLogin, notice }: { onLogin: (a: Auth) => void; notice: string | null }) {
   const [mode, setMode] = useState<"login" | "signup">("login");
@@ -20,7 +41,9 @@ export default function Login({ onLogin, notice }: { onLogin: (a: Auth) => void;
     setBusy(true);
     setError(null);
     try {
-      onLogin(await (signup ? api.signup : api.login)(username.trim(), password));
+      onLogin(
+        await (signup ? api.signup : api.login)(username.trim(), password),
+      );
     } catch (err) {
       setError((err as Error).message);
     } finally {
@@ -29,23 +52,20 @@ export default function Login({ onLogin, notice }: { onLogin: (a: Auth) => void;
   }
 
   return (
-    <div className="login">
+    <Frame>
       <form className="login-card" onSubmit={submit}>
-        <h1>Graph RAG–Driven NL → SQL Analytics</h1>
-        <p className="muted">
-          Ask questions about the supply chain data in plain English. Agents write the SQL, run it, chart it and
-          explain it.
-        </p>
+        <h2>{signup ? "Create your account" : "Log in"}</h2>
         {notice && <p className="notice small">{notice}</p>}
         <label htmlFor="username">Username</label>
         <input
           id="username"
           autoFocus
+          autoCapitalize="none"
           autoComplete="username"
+          pattern="[A-Za-z0-9_.\-]{2,64}"
+          title="2-64 letters, digits, _ . or -, without spaces"
           value={username}
           onChange={(e) => setUsername(e.target.value)}
-          pattern="[A-Za-z0-9_.\-]{2,64}"
-          title="2-64 letters, digits, _ . -"
           required
         />
         <label htmlFor="password">Password</label>
@@ -70,9 +90,7 @@ export default function Login({ onLogin, notice }: { onLogin: (a: Auth) => void;
               onChange={(e) => setRepeat(e.target.value)}
               required
             />
-            <p className="muted small">
-              At least 8 characters. Used this app before passwords existed? Enter your old username to keep your chats.
-            </p>
+            <p className="muted small">At least 8 characters.</p>
           </>
         )}
         {error && (
@@ -91,9 +109,9 @@ export default function Login({ onLogin, notice }: { onLogin: (a: Auth) => void;
             setError(null);
           }}
         >
-          {signup ? "I already have an account" : "Create account"}
+          {signup ? "I already have an account" : "Create an account"}
         </button>
       </form>
-    </div>
+    </Frame>
   );
 }
