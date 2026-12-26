@@ -168,7 +168,6 @@ app/
 | `facts.py` | The facts engine: highest, lowest, gaps, shares of total, trends and outliers, computed in Python before the insight agent runs ([Explanations](08-explanations.md)). |
 | `number_verification.py` | Finds every number in an explanation and checks it against the data and facts (rounding and K/M/B allowed). |
 | `assumptions.py` | Reads the SQL with sqlglot and lists what the answer assumed: tables, filters, how each value was calculated, glossary definitions. |
-| `memory.py` | Finds old answers of the same user by meaning, words and date ([How it works](02-how-it-works.md#finding-old-conversations-long-term-memory)). |
 | `run_tracker.py` | `RunTracker`: writes one `agent_steps` row per step (thread-safe, because chart and insight run in parallel) and adds up tokens per run. Logging problems never break an answer. |
 | `auth.py` | Password hashing, signed login tokens, a limit on wrong passwords. |
 | `change_requests.py` | Life of a data change: save the proposal, edit, approve, reject, cancel, history. |
@@ -251,8 +250,7 @@ frontend/
         ├── DataHeap.tsx      the login picture: a heap of numbers turning into an answer
         ├── TopBar.tsx        main menu, health dots, account, log out
         ├── RouteLine.tsx     the agents' steps drawn as a tracking line
-        ├── Sidebar.tsx       your analyses and their questions, search in past questions, rename, delete
-        ├── PastAnswers.tsx   old answers found by the memory search, with their dates
+        ├── Sidebar.tsx       your analyses and their questions: open, rename, delete
         ├── ChatView.tsx      the question bar and one report page per question, with live progress
         ├── AssistantAnswer.tsx  one report: chart / table / SQL on the left, explanation on the right, questions to ask next
         ├── ChartView.tsx     draws a ChartSpec with Recharts (bar, line, area, pie, scatter, KPI) using a colour-blind-safe palette

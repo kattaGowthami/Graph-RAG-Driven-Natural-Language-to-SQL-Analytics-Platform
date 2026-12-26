@@ -32,7 +32,6 @@ Everything the platform does today, grouped by what it is for. Each item links t
 | Feature | What it means |
 |---|---|
 | **Chat history** | Reopen any earlier chat and keep asking. Results, charts and explanations are stored. |
-| **Search past questions** | "What did we find about late carriers last week?" finds your old answers by meaning, with their dates. Open the report or run it again. Private to each person. |
 | **Follow-up questions** | "Now only for 2025" or "split that by region" are rewritten into a full question using the earlier turns. |
 | **Questions about an answer** | "Why is RapidRoute so low?", "explain this chart", "what does this SQL do?" are answered from the previous result without running a new query. |
 | **Smart routing** | Greetings and off-topic questions get a short reply instead of a SQL attempt. |
@@ -92,10 +91,6 @@ The app is laid out as a set of reports, not a chat: one page per question.
 **Start page.** Questions to try, by area.
 
 ![Start page](images/home.png)
-
-**An old conversation, found again:**
-
-![Past answers with their dates, and buttons to open or run them again](images/memory.png)
 
 **Data change waiting for an admin.**
 

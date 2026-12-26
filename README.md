@@ -13,11 +13,18 @@
 
 **Your data already has the answer. Sift finds it.**
 
-Most company data sits in big databases that only people who know SQL can use. With Sift, anyone can just ask. Type a
-question in plain English, and a team of AI agents finds the right tables, writes the SQL, runs it safely, draws the
-chart and explains the result. You can open every step and check it.
+## What is Sift?
 
-It is made for any subject: sales, health, finance, logistics and more. Supply chain data is included so you can try it
+To *sift* means to go through a big pile and keep only what you need. Sift does that with data.
+
+A company can have a huge SQL database, but only people who know SQL can get answers from it. Sift lets anyone ask in
+plain English. AI agents find the right tables, write the SQL, run it safely and give back:
+
+- the **answer**, explained in simple words
+- a **chart** and the table behind it
+- the **SQL**, so anyone can check how the answer was made
+
+It works for any subject: sales, health, finance, logistics and more. Supply chain data is included so you can try it
 right away, and you can [connect your own database](docs/05-configuration-and-models.md#using-a-different-database-for-the-data).
 
 📖 **[Read the documentation](https://kattagowthami.github.io/Graph-RAG-Driven-Natural-Language-to-SQL-Analytics-Platform/)** ·
@@ -47,7 +54,6 @@ right away, and you can [connect your own database](docs/05-configuration-and-mo
 | 🔒 **Safe by design** | Questions are read-only, by a code check and by a read-only database role. |
 | 👥 **Approved data changes** | Editors ask for a change; a second person sees the exact rows before and after, and approves it. |
 | 🔌 **Any model, any database** | Ollama, OpenAI, Gemini, Claude, Groq or OpenRouter; Postgres, MySQL, SQLite or SQL Server. |
-| 🕘 **Remembers past questions** | Ask "what did we find about late carriers last week?" and it finds your old answer by meaning, with its date. |
 | 🔍 **Nothing hidden** | Every agent step is saved with its prompt, output, tokens and time, and shown in the app. |
 
 ## How it works
@@ -177,7 +183,6 @@ notebooks/           explore the databases and the knowledge graph
 - [x] Human approval for data changes, with roles and an audit log
 - [x] Authentication (passwords, signed tokens, viewer / editor / admin)
 - [x] Clarifying questions
-- [x] Search in past conversations by meaning, words and date
 
 ## License
 

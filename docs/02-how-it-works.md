@@ -17,7 +17,6 @@ flowchart TD
     Q(["Your message"]):::done --> R["<b>router</b><br/>what kind of message is this?"]:::llm
     R -- "small talk, off-topic<br/>or unclear" --> F
     R -- "about the last answer" --> P["<b>explain_previous</b><br/>answers from the saved result"]:::llm --> F
-    R -- "about an earlier<br/>conversation" --> M["<b>recall_past</b><br/>searches your old answers"]:::code --> F
     R -- "question or data change" --> S["<b>load_schema_context</b><br/>tables, columns, business terms"]:::code
     S -- "question" --> A["<b>sql_agent</b><br/>writes one SELECT"]:::llm
     A --> V["<b>validate_sql</b><br/>safety check"]:::code
@@ -132,7 +131,7 @@ Chart types: `bar`, `horizontal_bar` (long or many category names), `line` and `
 
 These shortcuts make answers faster, which matters on a CPU-only machine where each LLM call takes seconds.
 
-## Follow-up questions (conversation memory)
+## Follow-up questions
 
 Each chat remembers its last 3 successful questions (`HISTORY_TURNS`), along with the SQL and a short answer for each:
 
@@ -140,30 +139,8 @@ Each chat remembers its last 3 successful questions (`HISTORY_TURNS`), along wit
    carrier for 2025").
 2. The **SQL agent** also sees the earlier questions and their SQL, so it can change the previous query instead of starting over.
 
-This short memory is per chat: a new chat starts fresh. Reopening an old chat from the sidebar restores its memory, because it
+This is per chat: a new chat starts fresh. Reopening an old chat from the sidebar brings its earlier questions back, because it
 is rebuilt from the database. Small local models (3B) sometimes misunderstand follow-ups; hosted models handle them much better.
-
-## Finding old conversations (long-term memory)
-
-Ask "what did we find about late carriers last week?" in any chat, or type in **Search past questions** on the left.
-You get the old answers with their dates, a button to open the full report and, where possible, one to run the question
-again.
-
-1. **Noticing it.** Plain code in the router recognises questions about earlier conversations. "What did we *sell* last
-   week?" is still a normal data question.
-2. **Time words.** "yesterday", "last week", "5 days ago" become real dates. If nothing fits those dates, the app says
-   so and shows matches from other days.
-3. **Searching.** Every saved answer is compared with the topic in two ways: by meaning (embeddings, so "late shipping
-   companies" finds "worst on-time delivery rate") and by shared words. Without an embedding model, only words are used.
-4. **Answering.** No chat model writes the reply. The app shows saved answers, so it cannot make up a memory. If nothing
-   is close enough, it says that it found nothing.
-
-Rules: people only find their **own** questions (admins too), deleting a chat removes it from this memory, and only
-answers that worked are searched. New answers are indexed in the table `run_memories` the first time someone searches.
-The cutoff is `MEMORY_MIN_SCORE`; it was set with a small check on `nomic-embed-text`, so test it again if you change the
-embedding model.
-
-The app does not remember facts about a person yet, such as "I only look after the West region".
 
 ## What gets stored: three levels of logs
 

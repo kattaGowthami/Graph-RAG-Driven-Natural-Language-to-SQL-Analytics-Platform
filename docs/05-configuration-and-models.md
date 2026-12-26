@@ -211,7 +211,6 @@ tools (psql, DBeaver) use the plain `postgresql://…` form.
 | `QUERY_TIMEOUT_MS` | `15000` | maximum time a generated query may run |
 | `MAX_RESULT_ROWS` | `1000` | rows returned at most (the UI saves the first 500 with the chat) |
 | `HISTORY_TURNS` | `3` | earlier questions remembered for follow-ups |
-| `MEMORY_MIN_SCORE` | `0.56` | how close in meaning an old answer must be to be found; tuned for `nomic-embed-text` |
 
 ---
 

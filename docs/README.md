@@ -18,7 +18,7 @@ Start here. Read the guides in order the first time; later, jump to the one you 
 
 New here? The [feature list](features.md) shows everything the platform does on one page.
 
-The short version of the project:
+**What is Sift?** To *sift* means to go through a big pile and keep only what you need. Sift does that with data:
 
 > Most company data sits in databases that only people who know SQL can use. With Sift, anyone can ask in plain English.
 > A team of AI agents turns the question into SQL, runs it on the company database, draws a chart and explains the result.
